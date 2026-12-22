@@ -1,10 +1,15 @@
+import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import { env } from '../env.js';
+import * as schema from './schema.js';
 
 const pool = new Pool({
   connectionString: env.DATABASE_URL,
   connectionTimeoutMillis: 3000,
 });
+
+export const db: NodePgDatabase<typeof schema> = drizzle(pool, { schema });
+export type Database = NodePgDatabase<typeof schema>;
 
 pool.on('error', (error) => {
   console.error(
