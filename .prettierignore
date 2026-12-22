@@ -4,3 +4,4 @@ coverage
 pnpm-lock.yaml
 .env
 .env.*
+apps/server/drizzle

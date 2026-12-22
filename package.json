@@ -13,7 +13,10 @@
     "test": "pnpm -r --if-present run test",
     "typecheck": "pnpm -r run typecheck",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "db:generate": "pnpm --filter @krikbuzz/server db:generate",
+    "db:migrate": "pnpm --filter @krikbuzz/server db:migrate",
+    "db:seed": "pnpm --filter @krikbuzz/server db:seed"
   },
   "devDependencies": {
     "prettier": "^3.6.0"
