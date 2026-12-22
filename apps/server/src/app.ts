@@ -1,0 +1,132 @@
+import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import cors from 'cors';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import type { ErrorEnvelope, HealthResponse, ReadinessResponse } from '@krikbuzz/shared';
+import { checkDatabase } from './db/client.js';
+import { env } from './env.js';
+
+export interface CreateAppOptions {
+  readinessProbe?: () => Promise<boolean>;
+  corsOrigin?: string;
+  webDistDir?: string;
+}
+
+const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
+
+function resolveRequestId(req: Request): string {
+  const incoming = req.get('x-request-id');
+  return incoming !== undefined && REQUEST_ID_PATTERN.test(incoming) ? incoming : randomUUID();
+}
+
+function errorBody(code: string, error: string, requestId: string): ErrorEnvelope {
+  return { error, code, requestId };
+}
+
+function getErrorType(error: unknown): string | undefined {
+  if (typeof error !== 'object' || error === null || !('type' in error)) {
+    return undefined;
+  }
+  return typeof error.type === 'string' ? error.type : undefined;
+}
+
+function logUnhandledError(error: unknown, req: Request, requestId: string): void {
+  console.error(
+    JSON.stringify({
+      level: 'error',
+      event: 'unhandled_error',
+      requestId,
+      method: req.method,
+      path: req.path,
+      errorName: error instanceof Error ? error.name : typeof error,
+      errorMessage: error instanceof Error ? error.message : undefined,
+      stack: error instanceof Error ? error.stack : undefined,
+    }),
+  );
+}
+
+export function createApp(options: CreateAppOptions = {}): express.Express {
+  const app = express();
+  const readinessProbe = options.readinessProbe ?? checkDatabase;
+  const corsOrigin = options.corsOrigin ?? env.CORS_ORIGIN;
+  const webDistDir = options.webDistDir ? path.resolve(options.webDistDir) : undefined;
+  const webIndexPath = webDistDir ? path.join(webDistDir, 'index.html') : undefined;
+
+  app.disable('x-powered-by');
+
+  app.use((req, res, next) => {
+    const requestId = resolveRequestId(req);
+    res.locals.requestId = requestId;
+    res.setHeader('x-request-id', requestId);
+    next();
+  });
+
+  app.use(cors({ origin: corsOrigin }));
+
+  app.use('/api', express.json());
+
+  app.get('/api/health', (_req, res) => {
+    const body: HealthResponse = { status: 'ok' };
+    res.status(200).json(body);
+  });
+
+  app.get('/api/readiness', async (_req, res) => {
+    let ready = false;
+
+    try {
+      ready = await readinessProbe();
+    } catch {
+      ready = false;
+    }
+
+    const body: ReadinessResponse = { status: ready ? 'ready' : 'unavailable' };
+    res.status(ready ? 200 : 503).json(body);
+  });
+
+  app.use('/api', (_req, res) => {
+    const requestId = res.locals.requestId as string;
+    res.status(404).json(errorBody('NOT_FOUND', 'Not found', requestId));
+  });
+
+  if (webDistDir && webIndexPath && existsSync(webIndexPath)) {
+    app.use(express.static(webDistDir));
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' || req.path === '/api' || req.path.startsWith('/api/')) {
+        next();
+        return;
+      }
+      res.sendFile(webIndexPath);
+    });
+  }
+
+  app.use((_req, res) => {
+    const requestId = res.locals.requestId as string;
+    res.status(404).json(errorBody('NOT_FOUND', 'Not found', requestId));
+  });
+
+  app.use((error: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) {
+      next(error);
+      return;
+    }
+
+    const requestId = res.locals.requestId as string;
+    const errorType = getErrorType(error);
+
+    if (errorType === 'entity.parse.failed') {
+      res.status(400).json(errorBody('INVALID_JSON', 'Malformed JSON body', requestId));
+      return;
+    }
+
+    if (errorType === 'entity.too.large') {
+      res.status(413).json(errorBody('PAYLOAD_TOO_LARGE', 'Request body too large', requestId));
+      return;
+    }
+
+    logUnhandledError(error, req, requestId);
+    res.status(500).json(errorBody('INTERNAL', 'Internal server error', requestId));
+  });
+
+  return app;
+}
