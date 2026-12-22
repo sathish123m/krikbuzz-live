@@ -2,15 +2,17 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import cors from 'cors';
-import express, { type NextFunction, type Request, type Response } from 'express';
+import express, { type NextFunction, type Request, type Response, type Router } from 'express';
 import type { ErrorEnvelope, HealthResponse, ReadinessResponse } from '@krikbuzz/shared';
 import { checkDatabase } from './db/client.js';
 import { env } from './env.js';
+import { createAuthRouter } from './modules/auth/auth.routes.js';
 
 export interface CreateAppOptions {
   readinessProbe?: () => Promise<boolean>;
   corsOrigin?: string;
   webDistDir?: string;
+  authRouter?: Router;
 }
 
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -83,6 +85,8 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
     const body: ReadinessResponse = { status: ready ? 'ready' : 'unavailable' };
     res.status(ready ? 200 : 503).json(body);
   });
+
+  app.use('/api/auth', options.authRouter ?? createAuthRouter());
 
   app.use('/api', (_req, res) => {
     const requestId = res.locals.requestId as string;
