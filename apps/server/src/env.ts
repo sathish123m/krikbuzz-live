@@ -21,6 +21,13 @@ const envSchema = z.object({
   JWT_EXPIRES_IN: z.string().min(1).default('7d'),
   BCRYPT_ROUNDS: z.coerce.number().int().min(4).max(15).default(10),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  AI_API_KEY: z.preprocess(
+    (value) => (typeof value === 'string' && value.trim().length === 0 ? undefined : value),
+    z.string().min(1).optional(),
+  ),
+  AI_BASE_URL: z.url().default('https://api.openai.com/v1'),
+  AI_MODEL: z.string().min(1).default('gpt-4o-mini'),
+  AI_TIMEOUT_MS: z.coerce.number().int().min(100).max(30000).default(4000),
 });
 
 export type Env = z.infer<typeof envSchema>;

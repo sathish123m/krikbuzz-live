@@ -151,16 +151,25 @@ export function attachRealtimeGateway(
 
       lastSent = afterSeq;
 
-      subscription = hub.subscribe(matchId, (ball) => {
-        if (disconnected || socket.readyState !== socket.OPEN) {
-          return;
-        }
-        if (ball.seq <= lastSent) {
-          return;
-        }
-        lastSent = ball.seq;
-        sendFrame(socket, { type: 'ball', ball });
-      });
+      subscription = hub.subscribe(
+        matchId,
+        (ball) => {
+          if (disconnected || socket.readyState !== socket.OPEN) {
+            return;
+          }
+          if (ball.seq <= lastSent) {
+            return;
+          }
+          lastSent = ball.seq;
+          sendFrame(socket, { type: 'ball', ball });
+        },
+        (message) => {
+          if (disconnected || socket.readyState !== socket.OPEN) {
+            return;
+          }
+          sendFrame(socket, { type: 'chat', message });
+        },
+      );
 
       const backlog = await database
         .select(ballSelection)

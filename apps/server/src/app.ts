@@ -7,6 +7,7 @@ import type { ErrorEnvelope, HealthResponse, ReadinessResponse } from '@krikbuzz
 import { checkDatabase } from './db/client.js';
 import { env } from './env.js';
 import { createAuthRouter } from './modules/auth/auth.routes.js';
+import { createChatRouter } from './modules/chat/chat.routes.js';
 import { createMatchesRouter } from './modules/matches/matches.routes.js';
 import { createPredictionsRouter } from './modules/predictions/predictions.routes.js';
 import { createRealtimeHub, type RealtimeHub } from './realtime/hub.js';
@@ -16,6 +17,7 @@ export interface CreateAppOptions {
   corsOrigin?: string;
   webDistDir?: string;
   authRouter?: Router;
+  chatRouter?: Router;
   matchesRouter?: Router;
   predictionsRouter?: Router;
   realtimeHub?: RealtimeHub;
@@ -95,6 +97,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
 
   app.use('/api/auth', options.authRouter ?? createAuthRouter());
   app.use('/api/matches', options.predictionsRouter ?? createPredictionsRouter());
+  app.use('/api/matches', options.chatRouter ?? createChatRouter({ realtimeHub }));
   app.use('/api/matches', options.matchesRouter ?? createMatchesRouter({ realtimeHub }));
 
   app.use('/api', (_req, res) => {

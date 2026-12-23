@@ -1,6 +1,8 @@
 import type { BallDto } from '../modules/matches/matches.service.js';
+import type { ChatMessageDto } from '../modules/chat/chat.service.js';
 
 export type BallListener = (ball: BallDto) => void;
+export type ChatListener = (message: ChatMessageDto) => void;
 
 export interface RealtimeSubscription {
   activate(lastSeq: number): void;
@@ -8,17 +10,24 @@ export interface RealtimeSubscription {
 }
 
 export interface RealtimeHub {
-  subscribe(matchId: string, listener: BallListener): RealtimeSubscription;
+  subscribe(
+    matchId: string,
+    listener: BallListener,
+    chatListener?: ChatListener,
+  ): RealtimeSubscription;
   publishBall(matchId: string, ball: BallDto): void;
+  publishChat(matchId: string, message: ChatMessageDto): void;
   close(): void;
 }
 
 interface Subscriber {
   listener: BallListener;
+  chatListener?: ChatListener;
   active: boolean;
   closed: boolean;
   lastDeliveredSeq: number;
   buffer: BallDto[];
+  chatBuffer: ChatMessageDto[];
 }
 
 class HubSubscription implements RealtimeSubscription {
@@ -43,7 +52,9 @@ class HubSubscription implements RealtimeSubscription {
     const buffered = subscriber.buffer
       .filter((ball) => ball.seq > lastSeq)
       .sort((left, right) => left.seq - right.seq);
+    const bufferedChat = subscriber.chatBuffer;
     subscriber.buffer = [];
+    subscriber.chatBuffer = [];
 
     for (const ball of buffered) {
       if (subscriber.closed) {
@@ -55,6 +66,17 @@ class HubSubscription implements RealtimeSubscription {
       subscriber.lastDeliveredSeq = ball.seq;
       subscriber.listener(ball);
     }
+
+    if (subscriber.closed || subscriber.chatListener === undefined) {
+      return;
+    }
+
+    for (const message of bufferedChat) {
+      if (subscriber.closed) {
+        break;
+      }
+      subscriber.chatListener(message);
+    }
   }
 
   unsubscribe(): void {
@@ -63,6 +85,7 @@ class HubSubscription implements RealtimeSubscription {
     }
     this.#subscriber.closed = true;
     this.#subscriber.buffer = [];
+    this.#subscriber.chatBuffer = [];
     this.#remove();
   }
 }
@@ -82,13 +105,19 @@ export function createRealtimeHub(): RealtimeHub {
   }
 
   return {
-    subscribe(matchId: string, listener: BallListener): RealtimeSubscription {
+    subscribe(
+      matchId: string,
+      listener: BallListener,
+      chatListener?: ChatListener,
+    ): RealtimeSubscription {
       const subscriber: Subscriber = {
         listener,
+        chatListener,
         active: false,
         closed: false,
         lastDeliveredSeq: 0,
         buffer: [],
+        chatBuffer: [],
       };
 
       let subscribers = subscribersByMatch.get(matchId);
@@ -126,11 +155,32 @@ export function createRealtimeHub(): RealtimeHub {
       }
     },
 
+    publishChat(matchId: string, message: ChatMessageDto): void {
+      const subscribers = subscribersByMatch.get(matchId);
+      if (!subscribers) {
+        return;
+      }
+
+      for (const subscriber of subscribers) {
+        if (subscriber.closed || subscriber.chatListener === undefined) {
+          continue;
+        }
+
+        if (!subscriber.active) {
+          subscriber.chatBuffer.push(message);
+          continue;
+        }
+
+        subscriber.chatListener(message);
+      }
+    },
+
     close(): void {
       for (const subscribers of subscribersByMatch.values()) {
         for (const subscriber of subscribers) {
           subscriber.closed = true;
           subscriber.buffer = [];
+          subscriber.chatBuffer = [];
         }
       }
       subscribersByMatch.clear();
