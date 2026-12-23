@@ -10,6 +10,10 @@ import { sendError } from '../../http/errors.js';
 import { createRealtimeHub, type RealtimeHub } from '../../realtime/hub.js';
 import { createAuthService } from '../auth/auth.service.js';
 import { createRequireAuth, requireRole } from '../auth/auth.middleware.js';
+import {
+  createSettlementService,
+  type SettlementService,
+} from '../predictions/settlement.service.js';
 import { simulateBodySchema } from '../simulation/simulation.schema.js';
 import {
   SimulationServiceError,
@@ -28,6 +32,7 @@ export interface MatchesRouterDependencies {
   matchesService?: MatchesService;
   requireAuth?: RequestHandler;
   realtimeHub?: RealtimeHub;
+  settlementService?: SettlementService;
   simulationService?: SimulationService;
 }
 
@@ -47,12 +52,15 @@ function getMatchId(req: Request): string {
 export function createMatchesRouter(dependencies: MatchesRouterDependencies = {}): Router {
   const matchesService = dependencies.matchesService ?? createMatchesService(dependencies.database);
   const realtimeHub = dependencies.realtimeHub ?? createRealtimeHub();
+  const settlementService =
+    dependencies.settlementService ?? createSettlementService(dependencies.database);
   const simulationService =
     dependencies.simulationService ??
     createSimulationService({
       database: dependencies.database,
       matchesService,
       realtimeHub,
+      settlementService,
     });
   const requireAuth =
     dependencies.requireAuth ?? createRequireAuth(createAuthService(dependencies.database));
@@ -115,8 +123,10 @@ export function createMatchesRouter(dependencies: MatchesRouterDependencies = {}
     }
 
     try {
-      const ball = await matchesService.ingestBall(getMatchId(req), parsed.data);
-      realtimeHub.publishBall(getMatchId(req), ball);
+      const matchId = getMatchId(req);
+      const ball = await matchesService.ingestBall(matchId, parsed.data);
+      await settlementService.settleCompletedOvers(matchId);
+      realtimeHub.publishBall(matchId, ball);
       res.status(201).json({ ball });
     } catch (error) {
       handleServiceError(error, res, next);

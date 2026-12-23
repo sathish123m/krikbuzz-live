@@ -8,6 +8,10 @@ import {
   type MatchesService,
 } from '../matches/matches.service.js';
 import type { MatchSummary } from '../matches/scorecard.js';
+import {
+  createSettlementService,
+  type SettlementService,
+} from '../predictions/settlement.service.js';
 import { generateMatchScript } from './script.js';
 
 export type SimulationErrorCode = 'MATCH_NOT_FOUND' | 'MATCH_COMPLETED';
@@ -49,6 +53,7 @@ export interface SimulationServiceDependencies {
   database?: Database;
   matchesService?: MatchesService;
   realtimeHub?: RealtimeHub;
+  settlementService?: SettlementService;
 }
 
 export function createSimulationService(
@@ -57,6 +62,7 @@ export function createSimulationService(
   const database = dependencies.database ?? db;
   const matchesService = dependencies.matchesService ?? createMatchesService(database);
   const realtimeHub = dependencies.realtimeHub ?? createRealtimeHub();
+  const settlementService = dependencies.settlementService ?? createSettlementService(database);
 
   async function getMatchSummary(matchId: string): Promise<MatchSummary | undefined> {
     const [match] = await database
@@ -108,6 +114,7 @@ export function createSimulationService(
           markCompleted: isFinalBall,
         });
 
+        await settlementService.settleCompletedOvers(matchId);
         realtimeHub.publishBall(matchId, ball);
         ingested.push(ball);
       }
