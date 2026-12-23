@@ -127,6 +127,34 @@ export const predictions = pgTable(
   ],
 );
 
+export const overSettlements = pgTable(
+  'over_settlements',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    matchId: varchar('match_id', { length: 64 })
+      .notNull()
+      .references(() => matches.id, { onDelete: 'cascade' }),
+    cycle: integer('cycle').notNull(),
+    innings: integer('innings').notNull(),
+    over: integer('over').notNull(),
+    runs: integer('runs').notNull(),
+    bucket: predictionBucketEnum('bucket').notNull(),
+    settledAt: timestamp('settled_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique('over_settlements_match_cycle_innings_over_unique').on(
+      table.matchId,
+      table.cycle,
+      table.innings,
+      table.over,
+    ),
+    check('over_settlements_cycle_positive', sql`${table.cycle} > 0`),
+    check('over_settlements_innings_positive', sql`${table.innings} > 0`),
+    check('over_settlements_over_non_negative', sql`${table.over} >= 0`),
+    check('over_settlements_runs_non_negative', sql`${table.runs} >= 0`),
+  ],
+);
+
 export const chatMessages = pgTable(
   'chat_messages',
   {
