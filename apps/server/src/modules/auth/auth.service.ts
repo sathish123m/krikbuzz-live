@@ -1,6 +1,6 @@
 import { compare, hash } from 'bcryptjs';
 import { eq } from 'drizzle-orm';
-import { sign, verify, type SignOptions } from 'jsonwebtoken';
+import jwt, { type SignOptions } from 'jsonwebtoken';
 import { db, type Database } from '../../db/client.js';
 import { users } from '../../db/schema.js';
 import { env } from '../../env.js';
@@ -67,7 +67,7 @@ function findPostgresErrorCode(error: unknown): string | undefined {
 }
 
 function signToken(userId: string): string {
-  return sign({ sub: userId }, env.JWT_SECRET, {
+  return jwt.sign({ sub: userId }, env.JWT_SECRET, {
     algorithm: 'HS256',
     expiresIn: env.JWT_EXPIRES_IN as SignOptions['expiresIn'],
   });
@@ -77,7 +77,7 @@ function verifyToken(token: string): string {
   let decoded: unknown;
 
   try {
-    decoded = verify(token, env.JWT_SECRET, { algorithms: ['HS256'] });
+    decoded = jwt.verify(token, env.JWT_SECRET, { algorithms: ['HS256'] });
   } catch {
     throw new AuthServiceError(401, 'UNAUTHORIZED', 'Unauthorized');
   }

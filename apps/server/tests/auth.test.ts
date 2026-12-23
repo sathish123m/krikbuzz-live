@@ -1,7 +1,7 @@
 import { compare } from 'bcryptjs';
 import { count, eq } from 'drizzle-orm';
 import { Router } from 'express';
-import { decode, sign } from 'jsonwebtoken';
+import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
@@ -92,7 +92,7 @@ describe('auth', () => {
     expect(stored?.passwordHash).toMatch(/^\$2[aby]\$/);
     expect(await compare('CorrectHorse1!', stored?.passwordHash ?? '')).toBe(true);
 
-    const decoded = decode(response.body.token, { complete: true });
+    const decoded = jwt.decode(response.body.token, { complete: true });
     expect(decoded?.header.alg).toBe('HS256');
     expect(decoded?.payload).toMatchObject({ sub: response.body.user.id });
     const payload = decoded?.payload as Record<string, unknown>;
@@ -299,11 +299,11 @@ describe('auth', () => {
       .expect(201);
 
     const userId = signup.body.user.id as string;
-    const expiredToken = sign({ sub: userId }, env.JWT_SECRET, {
+    const expiredToken = jwt.sign({ sub: userId }, env.JWT_SECRET, {
       algorithm: 'HS256',
       expiresIn: -10,
     });
-    const wrongSecretToken = sign(
+    const wrongSecretToken = jwt.sign(
       { sub: userId },
       'another-test-secret-that-is-at-least-32-chars',
       {
@@ -371,7 +371,7 @@ describe('auth', () => {
 
     expectErrorEnvelope(denied.body, 'role-denied', 'FORBIDDEN', 'Forbidden');
 
-    const tokenWithAdminRoleClaim = sign({ sub: userId, role: 'admin' }, env.JWT_SECRET, {
+    const tokenWithAdminRoleClaim = jwt.sign({ sub: userId, role: 'admin' }, env.JWT_SECRET, {
       algorithm: 'HS256',
       expiresIn: '1h',
     });
