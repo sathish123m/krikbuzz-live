@@ -34,7 +34,7 @@ const matchSelection = {
   currentInnings: matches.currentInnings,
 } as const;
 
-const ballSelection = {
+export const ballSelection = {
   seq: balls.seq,
   cycle: balls.cycle,
   innings: balls.innings,
@@ -52,7 +52,7 @@ const ballSelection = {
   createdAt: balls.createdAt,
 } as const;
 
-type BallRow = {
+export type BallRow = {
   seq: number;
   cycle: number;
   innings: number;
@@ -100,7 +100,7 @@ export interface ScorecardReadResponse {
   innings: InningsScorecard[];
 }
 
-function toBallDto(row: BallRow): BallDto {
+export function toBallDto(row: BallRow): BallDto {
   return {
     seq: row.seq,
     cycle: row.cycle,
@@ -120,11 +120,19 @@ function toBallDto(row: BallRow): BallDto {
   };
 }
 
+export interface IngestBallOptions {
+  markCompleted?: boolean;
+}
+
 export interface MatchesService {
   getMatch(matchId: string, query: MatchReadQuery): Promise<MatchReadResponse>;
   getScorecard(matchId: string, query: MatchReadQuery): Promise<ScorecardReadResponse>;
   listBalls(matchId: string, query: BallsListQuery): Promise<BallDto[]>;
-  ingestBall(matchId: string, input: IngestBallInput): Promise<BallDto>;
+  ingestBall(
+    matchId: string,
+    input: IngestBallInput,
+    options?: IngestBallOptions,
+  ): Promise<BallDto>;
 }
 
 export function createMatchesService(database: Database = db): MatchesService {
@@ -212,7 +220,11 @@ export function createMatchesService(database: Database = db): MatchesService {
       return rows.map(toBallDto);
     },
 
-    async ingestBall(matchId: string, input: IngestBallInput): Promise<BallDto> {
+    async ingestBall(
+      matchId: string,
+      input: IngestBallInput,
+      options: IngestBallOptions = {},
+    ): Promise<BallDto> {
       return database.transaction(async (tx) => {
         const [lockedMatch] = await tx
           .select({
@@ -270,7 +282,9 @@ export function createMatchesService(database: Database = db): MatchesService {
         const matchUpdate: { currentInnings: number; status?: MatchSummary['status'] } = {
           currentInnings: input.innings,
         };
-        if (lockedMatch.status === 'upcoming') {
+        if (options.markCompleted) {
+          matchUpdate.status = 'completed';
+        } else if (lockedMatch.status === 'upcoming') {
           matchUpdate.status = 'live';
         }
 

@@ -7,8 +7,15 @@ import {
 } from 'express';
 import type { Database } from '../../db/client.js';
 import { sendError } from '../../http/errors.js';
+import { createRealtimeHub, type RealtimeHub } from '../../realtime/hub.js';
 import { createAuthService } from '../auth/auth.service.js';
 import { createRequireAuth, requireRole } from '../auth/auth.middleware.js';
+import { simulateBodySchema } from '../simulation/simulation.schema.js';
+import {
+  SimulationServiceError,
+  createSimulationService,
+  type SimulationService,
+} from '../simulation/simulation.service.js';
 import { ballsListQuerySchema, ingestBallSchema, matchReadQuerySchema } from './matches.schema.js';
 import {
   MatchesServiceError,
@@ -20,10 +27,12 @@ export interface MatchesRouterDependencies {
   database?: Database;
   matchesService?: MatchesService;
   requireAuth?: RequestHandler;
+  realtimeHub?: RealtimeHub;
+  simulationService?: SimulationService;
 }
 
 function handleServiceError(error: unknown, res: Response, next: NextFunction): void {
-  if (error instanceof MatchesServiceError) {
+  if (error instanceof MatchesServiceError || error instanceof SimulationServiceError) {
     sendError(res, error.status, error.code, error.message);
     return;
   }
@@ -37,6 +46,14 @@ function getMatchId(req: Request): string {
 
 export function createMatchesRouter(dependencies: MatchesRouterDependencies = {}): Router {
   const matchesService = dependencies.matchesService ?? createMatchesService(dependencies.database);
+  const realtimeHub = dependencies.realtimeHub ?? createRealtimeHub();
+  const simulationService =
+    dependencies.simulationService ??
+    createSimulationService({
+      database: dependencies.database,
+      matchesService,
+      realtimeHub,
+    });
   const requireAuth =
     dependencies.requireAuth ?? createRequireAuth(createAuthService(dependencies.database));
   const router = Router();
@@ -99,7 +116,25 @@ export function createMatchesRouter(dependencies: MatchesRouterDependencies = {}
 
     try {
       const ball = await matchesService.ingestBall(getMatchId(req), parsed.data);
+      realtimeHub.publishBall(getMatchId(req), ball);
       res.status(201).json({ ball });
+    } catch (error) {
+      handleServiceError(error, res, next);
+    }
+  });
+
+  router.post('/:matchId/simulate', requireAuth, requireRole('admin'), async (req, res, next) => {
+    const rawBody: unknown = req.body === undefined ? {} : req.body;
+    const parsed = simulateBodySchema.safeParse(rawBody);
+
+    if (!parsed.success) {
+      sendError(res, 400, 'INVALID_BODY', 'Invalid request body');
+      return;
+    }
+
+    try {
+      const result = await simulationService.simulateMatch(getMatchId(req), parsed.data.count);
+      res.status(200).json(result);
     } catch (error) {
       handleServiceError(error, res, next);
     }

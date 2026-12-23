@@ -8,6 +8,7 @@ import { checkDatabase } from './db/client.js';
 import { env } from './env.js';
 import { createAuthRouter } from './modules/auth/auth.routes.js';
 import { createMatchesRouter } from './modules/matches/matches.routes.js';
+import { createRealtimeHub, type RealtimeHub } from './realtime/hub.js';
 
 export interface CreateAppOptions {
   readinessProbe?: () => Promise<boolean>;
@@ -15,6 +16,7 @@ export interface CreateAppOptions {
   webDistDir?: string;
   authRouter?: Router;
   matchesRouter?: Router;
+  realtimeHub?: RealtimeHub;
 }
 
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -56,6 +58,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
   const corsOrigin = options.corsOrigin ?? env.CORS_ORIGIN;
   const webDistDir = options.webDistDir ? path.resolve(options.webDistDir) : undefined;
   const webIndexPath = webDistDir ? path.join(webDistDir, 'index.html') : undefined;
+  const realtimeHub = options.realtimeHub ?? createRealtimeHub();
 
   app.disable('x-powered-by');
 
@@ -68,7 +71,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
 
   app.use(cors({ origin: corsOrigin }));
 
-  app.use('/api', express.json());
+  app.use('/api', express.json({ strict: false }));
 
   app.get('/api/health', (_req, res) => {
     const body: HealthResponse = { status: 'ok' };
@@ -89,7 +92,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
   });
 
   app.use('/api/auth', options.authRouter ?? createAuthRouter());
-  app.use('/api/matches', options.matchesRouter ?? createMatchesRouter());
+  app.use('/api/matches', options.matchesRouter ?? createMatchesRouter({ realtimeHub }));
 
   app.use('/api', (_req, res) => {
     const requestId = res.locals.requestId as string;
