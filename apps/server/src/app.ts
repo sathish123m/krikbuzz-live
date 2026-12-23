@@ -7,12 +7,14 @@ import type { ErrorEnvelope, HealthResponse, ReadinessResponse } from '@krikbuzz
 import { checkDatabase } from './db/client.js';
 import { env } from './env.js';
 import { createAuthRouter } from './modules/auth/auth.routes.js';
+import { createMatchesRouter } from './modules/matches/matches.routes.js';
 
 export interface CreateAppOptions {
   readinessProbe?: () => Promise<boolean>;
   corsOrigin?: string;
   webDistDir?: string;
   authRouter?: Router;
+  matchesRouter?: Router;
 }
 
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -87,6 +89,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
   });
 
   app.use('/api/auth', options.authRouter ?? createAuthRouter());
+  app.use('/api/matches', options.matchesRouter ?? createMatchesRouter());
 
   app.use('/api', (_req, res) => {
     const requestId = res.locals.requestId as string;

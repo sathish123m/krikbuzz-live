@@ -1,0 +1,283 @@
+import { and, asc, desc, eq, gt, sql } from 'drizzle-orm';
+import { db, type Database } from '../../db/client.js';
+import { balls, matches } from '../../db/schema.js';
+import type { BallsListQuery, IngestBallInput, MatchReadQuery } from './matches.schema.js';
+import {
+  buildCycleScorecard,
+  type InningsScore,
+  type InningsScorecard,
+  type MatchSummary,
+} from './scorecard.js';
+
+export type MatchesErrorCode = 'MATCH_NOT_FOUND' | 'INVALID_BODY';
+
+export class MatchesServiceError extends Error {
+  readonly status: number;
+  readonly code: MatchesErrorCode;
+
+  constructor(status: number, code: MatchesErrorCode, message: string) {
+    super(message);
+    this.name = 'MatchesServiceError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+const matchSelection = {
+  id: matches.id,
+  title: matches.title,
+  venue: matches.venue,
+  homeTeam: matches.homeTeam,
+  awayTeam: matches.awayTeam,
+  oversPerInnings: matches.oversPerInnings,
+  status: matches.status,
+  currentInnings: matches.currentInnings,
+} as const;
+
+const ballSelection = {
+  seq: balls.seq,
+  cycle: balls.cycle,
+  innings: balls.innings,
+  over: balls.over,
+  ballInOver: balls.ballInOver,
+  batter: balls.batter,
+  bowler: balls.bowler,
+  runsOffBat: balls.runsOffBat,
+  extraRuns: balls.extraRuns,
+  isLegal: balls.isLegal,
+  isWicket: balls.isWicket,
+  dismissedBatter: balls.dismissedBatter,
+  dismissalType: balls.dismissalType,
+  commentary: balls.commentary,
+  createdAt: balls.createdAt,
+} as const;
+
+type BallRow = {
+  seq: number;
+  cycle: number;
+  innings: number;
+  over: number;
+  ballInOver: number;
+  batter: string;
+  bowler: string;
+  runsOffBat: number;
+  extraRuns: number;
+  isLegal: boolean;
+  isWicket: boolean;
+  dismissedBatter: string | null;
+  dismissalType: string | null;
+  commentary: string | null;
+  createdAt: Date;
+};
+
+export interface BallDto {
+  seq: number;
+  cycle: number;
+  innings: number;
+  over: number;
+  ballInOver: number;
+  batter: string;
+  bowler: string;
+  runsOffBat: number;
+  extraRuns: number;
+  isLegal: boolean;
+  isWicket: boolean;
+  dismissedBatter: string | null;
+  dismissalType: string | null;
+  commentary: string | null;
+  createdAt: string;
+}
+
+export interface MatchReadResponse {
+  match: MatchSummary;
+  cycle: number;
+  score: InningsScore;
+}
+
+export interface ScorecardReadResponse {
+  match: MatchSummary;
+  cycle: number;
+  innings: InningsScorecard[];
+}
+
+function toBallDto(row: BallRow): BallDto {
+  return {
+    seq: row.seq,
+    cycle: row.cycle,
+    innings: row.innings,
+    over: row.over,
+    ballInOver: row.ballInOver,
+    batter: row.batter,
+    bowler: row.bowler,
+    runsOffBat: row.runsOffBat,
+    extraRuns: row.extraRuns,
+    isLegal: row.isLegal,
+    isWicket: row.isWicket,
+    dismissedBatter: row.dismissedBatter,
+    dismissalType: row.dismissalType,
+    commentary: row.commentary,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+export interface MatchesService {
+  getMatch(matchId: string, query: MatchReadQuery): Promise<MatchReadResponse>;
+  getScorecard(matchId: string, query: MatchReadQuery): Promise<ScorecardReadResponse>;
+  listBalls(matchId: string, query: BallsListQuery): Promise<BallDto[]>;
+  ingestBall(matchId: string, input: IngestBallInput): Promise<BallDto>;
+}
+
+export function createMatchesService(database: Database = db): MatchesService {
+  async function getMatchOrThrow(matchId: string): Promise<MatchSummary> {
+    const [match] = await database
+      .select(matchSelection)
+      .from(matches)
+      .where(eq(matches.id, matchId))
+      .limit(1);
+
+    if (!match) {
+      throw new MatchesServiceError(404, 'MATCH_NOT_FOUND', 'Match not found');
+    }
+
+    return match;
+  }
+
+  async function resolveCycle(
+    matchId: string,
+    requestedCycle: number | undefined,
+  ): Promise<number> {
+    if (requestedCycle !== undefined) {
+      return requestedCycle;
+    }
+
+    const [latest] = await database
+      .select({ cycle: balls.cycle })
+      .from(balls)
+      .where(eq(balls.matchId, matchId))
+      .orderBy(desc(balls.cycle))
+      .limit(1);
+
+    return latest?.cycle ?? 1;
+  }
+
+  async function selectCycleBalls(matchId: string, cycle: number): Promise<BallRow[]> {
+    return database
+      .select(ballSelection)
+      .from(balls)
+      .where(and(eq(balls.matchId, matchId), eq(balls.cycle, cycle)))
+      .orderBy(asc(balls.seq));
+  }
+
+  return {
+    async getMatch(matchId: string, query: MatchReadQuery): Promise<MatchReadResponse> {
+      const match = await getMatchOrThrow(matchId);
+      const cycle = await resolveCycle(matchId, query.cycle);
+      const cycleBalls = await selectCycleBalls(matchId, cycle);
+      const { score } = buildCycleScorecard(match, cycleBalls);
+
+      return { match, cycle, score };
+    },
+
+    async getScorecard(matchId: string, query: MatchReadQuery): Promise<ScorecardReadResponse> {
+      const match = await getMatchOrThrow(matchId);
+      const cycle = await resolveCycle(matchId, query.cycle);
+      const cycleBalls = await selectCycleBalls(matchId, cycle);
+      const { innings } = buildCycleScorecard(match, cycleBalls);
+
+      return { match, cycle, innings };
+    },
+
+    async listBalls(matchId: string, query: BallsListQuery): Promise<BallDto[]> {
+      await getMatchOrThrow(matchId);
+
+      const conditions = [eq(balls.matchId, matchId)];
+
+      if (query.afterSeq !== undefined) {
+        conditions.push(gt(balls.seq, query.afterSeq));
+      }
+      if (query.cycle !== undefined) {
+        conditions.push(eq(balls.cycle, query.cycle));
+      }
+      if (query.innings !== undefined) {
+        conditions.push(eq(balls.innings, query.innings));
+      }
+
+      const rows = await database
+        .select(ballSelection)
+        .from(balls)
+        .where(and(...conditions))
+        .orderBy(asc(balls.seq))
+        .limit(query.limit ?? 50);
+
+      return rows.map(toBallDto);
+    },
+
+    async ingestBall(matchId: string, input: IngestBallInput): Promise<BallDto> {
+      return database.transaction(async (tx) => {
+        const [lockedMatch] = await tx
+          .select({
+            id: matches.id,
+            oversPerInnings: matches.oversPerInnings,
+            status: matches.status,
+          })
+          .from(matches)
+          .where(eq(matches.id, matchId))
+          .for('update');
+
+        if (!lockedMatch) {
+          throw new MatchesServiceError(404, 'MATCH_NOT_FOUND', 'Match not found');
+        }
+
+        if (input.over >= lockedMatch.oversPerInnings) {
+          throw new MatchesServiceError(400, 'INVALID_BODY', 'Invalid request body');
+        }
+
+        // The lock above serializes this MAX(seq) calculation and insert per match.
+        const [seqRow] = await tx
+          .select({
+            nextSeq: sql<number>`(COALESCE(MAX(${balls.seq}), 0) + 1)::int`,
+          })
+          .from(balls)
+          .where(eq(balls.matchId, matchId));
+
+        const seq = seqRow?.nextSeq ?? 1;
+
+        const [inserted] = await tx
+          .insert(balls)
+          .values({
+            matchId,
+            seq,
+            cycle: input.cycle,
+            innings: input.innings,
+            over: input.over,
+            ballInOver: input.ballInOver,
+            batter: input.batter,
+            bowler: input.bowler,
+            runsOffBat: input.runsOffBat,
+            extraRuns: input.extraRuns,
+            isLegal: input.isLegal,
+            isWicket: input.isWicket,
+            dismissedBatter: input.dismissedBatter ?? null,
+            dismissalType: input.dismissalType ?? null,
+            commentary: input.commentary ?? null,
+          })
+          .returning(ballSelection);
+
+        if (!inserted) {
+          throw new Error('Failed to insert ball');
+        }
+
+        const matchUpdate: { currentInnings: number; status?: MatchSummary['status'] } = {
+          currentInnings: input.innings,
+        };
+        if (lockedMatch.status === 'upcoming') {
+          matchUpdate.status = 'live';
+        }
+
+        await tx.update(matches).set(matchUpdate).where(eq(matches.id, matchId));
+
+        return toBallDto(inserted);
+      });
+    },
+  };
+}

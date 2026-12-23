@@ -1,0 +1,109 @@
+import {
+  Router,
+  type NextFunction,
+  type Request,
+  type RequestHandler,
+  type Response,
+} from 'express';
+import type { Database } from '../../db/client.js';
+import { sendError } from '../../http/errors.js';
+import { createAuthService } from '../auth/auth.service.js';
+import { createRequireAuth, requireRole } from '../auth/auth.middleware.js';
+import { ballsListQuerySchema, ingestBallSchema, matchReadQuerySchema } from './matches.schema.js';
+import {
+  MatchesServiceError,
+  createMatchesService,
+  type MatchesService,
+} from './matches.service.js';
+
+export interface MatchesRouterDependencies {
+  database?: Database;
+  matchesService?: MatchesService;
+  requireAuth?: RequestHandler;
+}
+
+function handleServiceError(error: unknown, res: Response, next: NextFunction): void {
+  if (error instanceof MatchesServiceError) {
+    sendError(res, error.status, error.code, error.message);
+    return;
+  }
+  next(error);
+}
+
+function getMatchId(req: Request): string {
+  const matchId = req.params.matchId;
+  return typeof matchId === 'string' ? matchId : '';
+}
+
+export function createMatchesRouter(dependencies: MatchesRouterDependencies = {}): Router {
+  const matchesService = dependencies.matchesService ?? createMatchesService(dependencies.database);
+  const requireAuth =
+    dependencies.requireAuth ?? createRequireAuth(createAuthService(dependencies.database));
+  const router = Router();
+
+  router.get('/:matchId', async (req, res, next) => {
+    const parsed = matchReadQuerySchema.safeParse(req.query);
+
+    if (!parsed.success) {
+      sendError(res, 400, 'INVALID_QUERY', 'Invalid query parameters');
+      return;
+    }
+
+    try {
+      const result = await matchesService.getMatch(getMatchId(req), parsed.data);
+      res.status(200).json(result);
+    } catch (error) {
+      handleServiceError(error, res, next);
+    }
+  });
+
+  router.get('/:matchId/scorecard', async (req, res, next) => {
+    const parsed = matchReadQuerySchema.safeParse(req.query);
+
+    if (!parsed.success) {
+      sendError(res, 400, 'INVALID_QUERY', 'Invalid query parameters');
+      return;
+    }
+
+    try {
+      const result = await matchesService.getScorecard(getMatchId(req), parsed.data);
+      res.status(200).json(result);
+    } catch (error) {
+      handleServiceError(error, res, next);
+    }
+  });
+
+  router.get('/:matchId/balls', async (req, res, next) => {
+    const parsed = ballsListQuerySchema.safeParse(req.query);
+
+    if (!parsed.success) {
+      sendError(res, 400, 'INVALID_QUERY', 'Invalid query parameters');
+      return;
+    }
+
+    try {
+      const result = await matchesService.listBalls(getMatchId(req), parsed.data);
+      res.status(200).json({ balls: result });
+    } catch (error) {
+      handleServiceError(error, res, next);
+    }
+  });
+
+  router.post('/:matchId/balls', requireAuth, requireRole('admin'), async (req, res, next) => {
+    const parsed = ingestBallSchema.safeParse(req.body);
+
+    if (!parsed.success) {
+      sendError(res, 400, 'INVALID_BODY', 'Invalid request body');
+      return;
+    }
+
+    try {
+      const ball = await matchesService.ingestBall(getMatchId(req), parsed.data);
+      res.status(201).json({ ball });
+    } catch (error) {
+      handleServiceError(error, res, next);
+    }
+  });
+
+  return router;
+}
