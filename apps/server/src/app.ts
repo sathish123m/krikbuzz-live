@@ -6,6 +6,11 @@ import express, { type NextFunction, type Request, type Response, type Router } 
 import type { ErrorEnvelope, HealthResponse, ReadinessResponse } from '@krikbuzz/shared';
 import { checkDatabase } from './db/client.js';
 import { env } from './env.js';
+import { createAnalysisRouter } from './modules/analysis/analysis.routes.js';
+import {
+  createCommentaryService,
+  type CommentaryService,
+} from './modules/analysis/commentary.service.js';
 import { createAuthRouter } from './modules/auth/auth.routes.js';
 import { createChatRouter } from './modules/chat/chat.routes.js';
 import { createMatchesRouter } from './modules/matches/matches.routes.js';
@@ -16,8 +21,10 @@ export interface CreateAppOptions {
   readinessProbe?: () => Promise<boolean>;
   corsOrigin?: string;
   webDistDir?: string;
+  analysisRouter?: Router;
   authRouter?: Router;
   chatRouter?: Router;
+  commentaryService?: CommentaryService;
   matchesRouter?: Router;
   predictionsRouter?: Router;
   realtimeHub?: RealtimeHub;
@@ -63,6 +70,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
   const webDistDir = options.webDistDir ? path.resolve(options.webDistDir) : undefined;
   const webIndexPath = webDistDir ? path.join(webDistDir, 'index.html') : undefined;
   const realtimeHub = options.realtimeHub ?? createRealtimeHub();
+  const commentaryService = options.commentaryService ?? createCommentaryService({ realtimeHub });
 
   app.disable('x-powered-by');
 
@@ -98,7 +106,11 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
   app.use('/api/auth', options.authRouter ?? createAuthRouter());
   app.use('/api/matches', options.predictionsRouter ?? createPredictionsRouter());
   app.use('/api/matches', options.chatRouter ?? createChatRouter({ realtimeHub }));
-  app.use('/api/matches', options.matchesRouter ?? createMatchesRouter({ realtimeHub }));
+  app.use('/api/matches', options.analysisRouter ?? createAnalysisRouter({ commentaryService }));
+  app.use(
+    '/api/matches',
+    options.matchesRouter ?? createMatchesRouter({ realtimeHub, commentaryService }),
+  );
 
   app.use('/api', (_req, res) => {
     const requestId = res.locals.requestId as string;

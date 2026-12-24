@@ -6,6 +6,7 @@ import WebSocket from 'ws';
 import { createApp } from '../src/app.js';
 import { closeDatabase, db } from '../src/db/client.js';
 import { DEMO_ADMIN_ACCOUNT, seedDemoMatch, seedDemoUsers } from '../src/db/seed.js';
+import type { CommentaryDto } from '../src/modules/analysis/commentary.service.js';
 import type { BallDto } from '../src/modules/matches/matches.service.js';
 import { attachRealtimeGateway, type RealtimeGateway } from '../src/realtime/gateway.js';
 import { createRealtimeHub, type RealtimeHub } from '../src/realtime/hub.js';
@@ -15,6 +16,7 @@ import { resetDatabase } from './helpers/db.js';
 const TEST_CORS_ORIGIN = 'http://localhost:5173';
 
 type BallFrame = Extract<ServerFrame, { type: 'ball' }>;
+type CommentaryFrame = Extract<ServerFrame, { type: 'commentary' }>;
 type ReadyFrame = Extract<ServerFrame, { type: 'ready' }>;
 
 interface TestRealtimeServer {
@@ -32,6 +34,7 @@ interface TestWebSocketClient {
   waitFor(predicate: () => boolean, timeoutMs?: number, description?: string): Promise<void>;
   waitForClose(timeoutMs?: number): Promise<{ code: number; reason: string }>;
   waitForBalls(count: number, timeoutMs?: number): Promise<BallDto[]>;
+  waitForCommentaries(count: number, timeoutMs?: number): Promise<CommentaryDto[]>;
   send(value: unknown): void;
 }
 
@@ -39,6 +42,12 @@ function ballFrames(client: TestWebSocketClient): BallDto[] {
   return client.frames
     .filter((frame): frame is BallFrame => frame.type === 'ball')
     .map((frame) => frame.ball);
+}
+
+function commentaryFrames(client: TestWebSocketClient): CommentaryDto[] {
+  return client.frames
+    .filter((frame): frame is CommentaryFrame => frame.type === 'commentary')
+    .map((frame) => frame.commentary);
 }
 
 async function startRealtimeServer(): Promise<TestRealtimeServer> {
@@ -195,6 +204,14 @@ function createWebSocketClient(
       await waitFor(() => ballFrames(client).length >= count, timeoutMs, `${count} ball frames`);
       return ballFrames(client);
     },
+    async waitForCommentaries(count, timeoutMs = 5000) {
+      await waitFor(
+        () => commentaryFrames(client).length >= count,
+        timeoutMs,
+        `${count} commentary frames`,
+      );
+      return commentaryFrames(client);
+    },
     send(value) {
       socket.send(typeof value === 'string' ? value : JSON.stringify(value));
     },
@@ -311,11 +328,16 @@ describe('realtime WebSocket gateway', () => {
 
       const liveBalls = await liveClient.waitForBalls(3);
       expect(liveBalls.map((ball) => ball.seq)).toEqual([1, 2, 3]);
+      const liveCommentaries = await liveClient.waitForCommentaries(3);
+      expect(liveCommentaries.map((commentary) => commentary.seq)).toEqual([1, 2, 3]);
       expect(liveClient.frames.map((frame) => frame.type)).toEqual([
         'ready',
         'ball',
+        'commentary',
         'ball',
+        'commentary',
         'ball',
+        'commentary',
       ]);
 
       const replayingClient = createWebSocketClient(server, '/ws?matchId=demo&afterSeq=1', sockets);
@@ -331,17 +353,21 @@ describe('realtime WebSocket gateway', () => {
       expect(readyFrame).toEqual({ type: 'ready', matchId: 'demo', lastSeq: 3 });
       expect(replayingClient.frames.map((frame) => frame.type)).toEqual(['ball', 'ball', 'ready']);
       expect(ballFrames(replayingClient).map((ball) => ball.seq)).toEqual([2, 3]);
+      expect(commentaryFrames(replayingClient)).toEqual([]);
 
       const nextBatch = await simulate(server.app, adminToken, 1);
       expect(nextBatch.map((ball) => ball.seq)).toEqual([4]);
 
       const replayedAndLiveBalls = await replayingClient.waitForBalls(3);
       expect(replayedAndLiveBalls.map((ball) => ball.seq)).toEqual([2, 3, 4]);
+      const liveAfterReplay = await replayingClient.waitForCommentaries(1);
+      expect(liveAfterReplay.map((commentary) => commentary.seq)).toEqual([4]);
       expect(replayingClient.frames.map((frame) => frame.type)).toEqual([
         'ball',
         'ball',
         'ready',
         'ball',
+        'commentary',
       ]);
     });
   });
@@ -396,7 +422,9 @@ describe('realtime WebSocket gateway', () => {
       const balls = await client.waitForBalls(1);
       expect(balls).toEqual([created.body.ball]);
       expect(balls[0]?.seq).toBe(1);
-      expect(client.frames.map((frame) => frame.type)).toEqual(['ready', 'ball']);
+      const commentaries = await client.waitForCommentaries(1);
+      expect(commentaries.map((commentary) => commentary.seq)).toEqual([1]);
+      expect(client.frames.map((frame) => frame.type)).toEqual(['ready', 'ball', 'commentary']);
     });
   });
 
@@ -432,13 +460,23 @@ describe('realtime WebSocket gateway', () => {
 
         const readyIndex = client.frames.findIndex((frame) => frame.type === 'ready');
         const ready = client.frames[readyIndex] as ReadyFrame;
-        const ballsBeforeReady = client.frames
-          .slice(0, readyIndex)
-          .filter((frame): frame is BallFrame => frame.type === 'ball');
+        const framesBeforeReady = client.frames.slice(0, readyIndex);
+        const ballsBeforeReady = framesBeforeReady.filter(
+          (frame): frame is BallFrame => frame.type === 'ball',
+        );
         expect(ready.lastSeq).toBe(ballsBeforeReady.length);
         expect(ballsBeforeReady.map((frame) => frame.ball.seq)).toEqual(
           Array.from({ length: ready.lastSeq }, (_, index) => index + 1),
         );
+        expect(framesBeforeReady.some((frame) => frame.type === 'commentary')).toBe(false);
+
+        const liveCommentaries = commentaryFrames(client);
+        const liveCommentarySeqs = liveCommentaries.map((commentary) => commentary.seq);
+        expect(new Set(liveCommentarySeqs).size).toBe(liveCommentarySeqs.length);
+        expect(liveCommentarySeqs).toEqual([...liveCommentarySeqs].sort((a, b) => a - b));
+        for (const seq of liveCommentarySeqs) {
+          expect(balls.map((ball) => ball.seq)).toContain(seq);
+        }
       }
     });
   });
@@ -471,10 +509,20 @@ describe('realtime WebSocket gateway', () => {
       expect(nextBatch.map((ball) => ball.seq)).toEqual([4, 5, 6]);
 
       await Promise.all(clients.map((client) => client.waitForBalls(3, 15000)));
+      await Promise.all(clients.map((client) => client.waitForCommentaries(3, 15000)));
 
       for (const client of clients) {
-        expect(client.frames.map((frame) => frame.type)).toEqual(['ready', 'ball', 'ball', 'ball']);
+        expect(client.frames.map((frame) => frame.type)).toEqual([
+          'ready',
+          'ball',
+          'commentary',
+          'ball',
+          'commentary',
+          'ball',
+          'commentary',
+        ]);
         expect(ballFrames(client).map((ball) => ball.seq)).toEqual([4, 5, 6]);
+        expect(commentaryFrames(client).map((commentary) => commentary.seq)).toEqual([4, 5, 6]);
       }
     });
   }, 20000);

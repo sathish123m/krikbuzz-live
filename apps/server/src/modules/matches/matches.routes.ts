@@ -14,6 +14,7 @@ import {
   createSettlementService,
   type SettlementService,
 } from '../predictions/settlement.service.js';
+import { createCommentaryService, type CommentaryService } from '../analysis/commentary.service.js';
 import { simulateBodySchema } from '../simulation/simulation.schema.js';
 import {
   SimulationServiceError,
@@ -28,6 +29,7 @@ import {
 } from './matches.service.js';
 
 export interface MatchesRouterDependencies {
+  commentaryService?: CommentaryService;
   database?: Database;
   matchesService?: MatchesService;
   requireAuth?: RequestHandler;
@@ -52,6 +54,9 @@ function getMatchId(req: Request): string {
 export function createMatchesRouter(dependencies: MatchesRouterDependencies = {}): Router {
   const matchesService = dependencies.matchesService ?? createMatchesService(dependencies.database);
   const realtimeHub = dependencies.realtimeHub ?? createRealtimeHub();
+  const commentaryService =
+    dependencies.commentaryService ??
+    createCommentaryService({ database: dependencies.database, realtimeHub });
   const settlementService =
     dependencies.settlementService ?? createSettlementService(dependencies.database);
   const simulationService =
@@ -61,6 +66,7 @@ export function createMatchesRouter(dependencies: MatchesRouterDependencies = {}
       matchesService,
       realtimeHub,
       settlementService,
+      commentaryService,
     });
   const requireAuth =
     dependencies.requireAuth ?? createRequireAuth(createAuthService(dependencies.database));
@@ -127,6 +133,11 @@ export function createMatchesRouter(dependencies: MatchesRouterDependencies = {}
       const ball = await matchesService.ingestBall(matchId, parsed.data);
       await settlementService.settleCompletedOvers(matchId);
       realtimeHub.publishBall(matchId, ball);
+      try {
+        commentaryService.onBallCommitted(matchId, ball);
+      } catch {
+        // Commentary must never break ball ingestion.
+      }
       res.status(201).json({ ball });
     } catch (error) {
       handleServiceError(error, res, next);

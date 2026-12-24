@@ -2,6 +2,7 @@ import { and, count as countRows, desc, eq } from 'drizzle-orm';
 import { db, type Database } from '../../db/client.js';
 import { balls, matches } from '../../db/schema.js';
 import { createRealtimeHub, type RealtimeHub } from '../../realtime/hub.js';
+import { createCommentaryService, type CommentaryService } from '../analysis/commentary.service.js';
 import {
   createMatchesService,
   type BallDto,
@@ -50,6 +51,7 @@ export interface SimulationService {
 }
 
 export interface SimulationServiceDependencies {
+  commentaryService?: CommentaryService;
   database?: Database;
   matchesService?: MatchesService;
   realtimeHub?: RealtimeHub;
@@ -62,6 +64,8 @@ export function createSimulationService(
   const database = dependencies.database ?? db;
   const matchesService = dependencies.matchesService ?? createMatchesService(database);
   const realtimeHub = dependencies.realtimeHub ?? createRealtimeHub();
+  const commentaryService =
+    dependencies.commentaryService ?? createCommentaryService({ database, realtimeHub });
   const settlementService = dependencies.settlementService ?? createSettlementService(database);
 
   async function getMatchSummary(matchId: string): Promise<MatchSummary | undefined> {
@@ -116,6 +120,11 @@ export function createSimulationService(
 
         await settlementService.settleCompletedOvers(matchId);
         realtimeHub.publishBall(matchId, ball);
+        try {
+          commentaryService.onBallCommitted(matchId, ball);
+        } catch {
+          // Commentary must never break simulation or ball publishing.
+        }
         ingested.push(ball);
       }
 

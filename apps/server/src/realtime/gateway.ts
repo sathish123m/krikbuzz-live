@@ -169,6 +169,12 @@ export function attachRealtimeGateway(
           }
           sendFrame(socket, { type: 'chat', message });
         },
+        (commentary) => {
+          if (disconnected || socket.readyState !== socket.OPEN) {
+            return;
+          }
+          sendFrame(socket, { type: 'commentary', commentary });
+        },
       );
 
       const backlog = await database

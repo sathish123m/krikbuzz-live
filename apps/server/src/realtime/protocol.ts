@@ -1,5 +1,6 @@
 import type { BallDto } from '../modules/matches/matches.service.js';
 import type { ChatMessageDto } from '../modules/chat/chat.service.js';
+import type { CommentaryDto } from '../modules/analysis/commentary.service.js';
 
 export interface RealtimeQuery {
   matchId: string;
@@ -11,6 +12,7 @@ export type RealtimeQueryResult = { ok: true; value: RealtimeQuery } | { ok: fal
 export type ServerFrame =
   | { type: 'ball'; ball: BallDto }
   | { type: 'chat'; message: ChatMessageDto }
+  | { type: 'commentary'; commentary: CommentaryDto }
   | { type: 'ready'; matchId: string; lastSeq: number }
   | { type: 'pong' }
   | { type: 'error'; code: 'INVALID_QUERY' | 'MATCH_NOT_FOUND'; message: string };
