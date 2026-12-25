@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { AdminOps } from './components/AdminOps';
+import { FanZone } from './components/FanZone';
 import { useSession } from './auth/useSession';
 import { AuthDialog } from './auth/AuthDialog';
 import { AskPanel } from './components/AskPanel';
@@ -16,13 +18,16 @@ export default function App() {
   const { snapshot, card, entries, balls } = live;
   useEffect(() => {
     const change = () => {
-      setTab(currentTab());
+      const next = currentTab();
+      if (location.hash !== `#${next}`) history.replaceState(null, '', `#${next}`);
+      setTab(next);
       window.scrollTo(0, 0);
     };
+    change();
     window.addEventListener('hashchange', change);
     return () => window.removeEventListener('hashchange', change);
   }, []);
-  const logout = () => auth.save(null);
+  const logout = useCallback(() => auth.save(null), [auth.save]);
   const signin = () => setDialog(true);
   return (
     <>
@@ -103,6 +108,39 @@ export default function App() {
               )}
               {tab === 'scorecard' && <Scorecard card={card} match={snapshot.match} />}
               {tab === 'commentary' && <CommentaryFeed entries={entries} />}
+              {tab === 'fan' && (
+                <FanZone
+                  chat={live.chat}
+                  snapshot={snapshot}
+                  balls={balls}
+                  session={auth.session}
+                  signin={signin}
+                  logout={logout}
+                  refreshMatch={live.refreshSnapshot}
+                />
+              )}
+              {tab === 'admin' &&
+                (auth.session?.user.role === 'admin' ? (
+                  <AdminOps
+                    key={auth.session.user.id}
+                    session={auth.session}
+                    logout={logout}
+                    snapshot={snapshot}
+                    refreshMatch={live.refreshSnapshot}
+                  />
+                ) : auth.restoring ? (
+                  <Skeleton />
+                ) : (
+                  <section className={panel}>
+                    <h2 className="text-xl font-bold">Admins only</h2>
+                    <p className="my-3 text-muted">
+                      Sign in with an admin account to manage this match.
+                    </p>
+                    <button className={secondary} onClick={signin}>
+                      Sign in
+                    </button>
+                  </section>
+                ))}
             </>
           )
         )}
@@ -116,7 +154,7 @@ export default function App() {
           />
         </div>
       </main>
-      <Nav mobile tab={tab} />
+      <Nav mobile tab={tab} admin={auth.session?.user.role === 'admin'} />
       {dialog && (
         <AuthDialog
           close={() => setDialog(false)}

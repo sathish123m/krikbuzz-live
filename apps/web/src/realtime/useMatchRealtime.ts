@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useChatHistory } from './useChatHistory';
 import { api, explain } from '../api/client';
 import type { Ball, Card, Commentary, Frame, Snapshot } from '../api/types';
 
@@ -6,6 +7,9 @@ const path = '/matches/demo';
 export type Connection = 'Connected' | 'Reconnecting…' | 'Offline';
 
 export function useMatchRealtime() {
+  const chat = useChatHistory();
+  const { refresh: refreshChat, merge: mergeChat } = chat;
+  const refreshSnapshot = useRef<() => void>(() => {});
   const [attempt, setAttempt] = useState(0);
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [card, setCard] = useState<Card>();
@@ -109,11 +113,14 @@ export function useMatchRealtime() {
           lastReady = frame.lastSeq;
           retries = 0;
           setConnection('Connected');
+          void refreshChat();
           schedule(true, 0);
         } else if (frame.type === 'ball') {
           deliveries.set(frame.ball.seq, frame.ball);
           paintFeeds();
           schedule(false);
+        } else if (frame.type === 'chat') {
+          mergeChat([frame.message]);
         } else if (frame.type === 'commentary') {
           mergeLine(frame.commentary);
           paintFeeds();
@@ -147,6 +154,7 @@ export function useMatchRealtime() {
     window.addEventListener('offline', offline);
     window.addEventListener('online', online);
     fullPending = true;
+    refreshSnapshot.current = () => schedule(true, 0);
     void refresh();
     const start = setTimeout(connect, 0);
     return () => {
@@ -165,7 +173,7 @@ export function useMatchRealtime() {
       window.removeEventListener('offline', offline);
       window.removeEventListener('online', online);
     };
-  }, [attempt]);
+  }, [attempt, refreshChat, mergeChat]);
   return {
     snapshot,
     card: card?.cycle === snapshot?.cycle ? card : undefined,
@@ -174,6 +182,8 @@ export function useMatchRealtime() {
     loading,
     problem,
     connection,
+    chat,
+    refreshSnapshot: () => refreshSnapshot.current(),
     retry: () => setAttempt((n) => n + 1),
   };
 }

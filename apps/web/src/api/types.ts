@@ -86,9 +86,37 @@ export interface Answer {
   answer: string;
   provenance: Provenance;
 }
+export interface ChatMessage {
+  id: string;
+  matchId: string;
+  userId: string;
+  name: string;
+  text: string;
+  createdAt: string;
+}
+export type Bucket = '0-5' | '6-10' | '11+';
+export interface Prediction {
+  id: string;
+  matchId: string;
+  cycle: number;
+  innings: number;
+  over: number;
+  bucket: Bucket;
+  points: number | null;
+  createdAt: string;
+}
+export interface Leader {
+  rank: number;
+  userId: string;
+  name: string;
+  points: number;
+  predictions: number;
+  correct: number;
+}
 export type Frame =
   | { type: 'ball'; ball: Ball }
   | { type: 'commentary'; commentary: Commentary }
   | { type: 'ready'; matchId: string; lastSeq: number }
-  | { type: 'pong' | 'chat' }
+  | { type: 'pong' }
+  | { type: 'chat'; message: ChatMessage }
   | { type: 'error'; code: string; message: string };
