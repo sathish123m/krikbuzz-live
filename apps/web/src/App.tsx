@@ -1,57 +1,131 @@
 import { useEffect, useState } from 'react';
-import type { HealthResponse } from '@krikbuzz/shared';
-
-type ConnectionState = 'checking' | 'online' | 'offline';
-
+import { useSession } from './auth/useSession';
+import { AuthDialog } from './auth/AuthDialog';
+import { AskPanel } from './components/AskPanel';
+import { CommentaryFeed } from './components/CommentaryFeed';
+import { MatchView } from './components/MatchView';
+import { Header, Nav, currentTab } from './components/Navigation';
+import { Scorecard } from './components/Scorecard';
+import { eyebrow, panel, secondary, Skeleton } from './components/ui';
+import { useMatchRealtime } from './realtime/useMatchRealtime';
 export default function App() {
-  const [connectionState, setConnectionState] = useState<ConnectionState>('checking');
-  const [attempt, setAttempt] = useState(0);
-
+  const [tab, setTab] = useState(currentTab);
+  const [dialog, setDialog] = useState(false);
+  const auth = useSession();
+  const live = useMatchRealtime();
+  const { snapshot, card, entries, balls } = live;
   useEffect(() => {
-    const controller = new AbortController();
-    setConnectionState('checking');
-
-    async function checkHealth() {
-      try {
-        const response = await fetch('/api/health', { signal: controller.signal });
-
-        if (!response.ok) {
-          setConnectionState('offline');
-          return;
-        }
-
-        const body = (await response.json()) as HealthResponse;
-        setConnectionState(body.status === 'ok' ? 'online' : 'offline');
-      } catch {
-        if (controller.signal.aborted) {
-          return;
-        }
-        setConnectionState('offline');
-      }
-    }
-
-    void checkHealth();
-
-    return () => controller.abort();
-  }, [attempt]);
-
+    const change = () => {
+      setTab(currentTab());
+      window.scrollTo(0, 0);
+    };
+    window.addEventListener('hashchange', change);
+    return () => window.removeEventListener('hashchange', change);
+  }, []);
+  const logout = () => auth.save(null);
+  const signin = () => setDialog(true);
   return (
-    <main className="min-h-dvh bg-slate-50 px-4 py-8 text-slate-900">
-      <section className="mx-auto flex w-full max-w-[430px] flex-col gap-4">
-        <h1 className="text-xl font-semibold">Krikbuzz Live</h1>
-        <p className="text-sm text-slate-600">
-          Service status: <span className="font-medium">{connectionState}</span>
-        </p>
-        {connectionState === 'offline' ? (
-          <button
-            type="button"
-            className="self-start rounded border border-slate-300 bg-white px-3 py-2 text-sm font-medium"
-            onClick={() => setAttempt((value) => value + 1)}
+    <>
+      <a
+        href="#content"
+        onClick={(e) => {
+          e.preventDefault();
+          document.getElementById('content')?.focus();
+        }}
+        className="sr-only focus:not-sr-only"
+      >
+        Skip to content
+      </a>
+      <Header
+        tab={tab}
+        connection={live.connection}
+        restoring={auth.restoring}
+        user={auth.session?.user}
+        auth={auth.session ? logout : signin}
+      />
+      <main
+        id="content"
+        tabIndex={-1}
+        className="mx-auto min-h-[75vh] max-w-6xl px-4 pt-7 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-8 sm:pt-10"
+      >
+        <div className="mb-6">
+          <p className={`${eyebrow} flex items-center gap-2`}>
+            <span className="h-0.5 w-6 bg-gold" /> Cricket / Match centre
+          </p>
+          <h1 className="mt-2 text-3xl font-black tracking-tight sm:text-5xl">
+            {snapshot?.match.title ?? 'Match centre'}
+          </h1>
+          {snapshot && (
+            <p className="mt-2 text-sm text-muted">
+              {snapshot.match.venue} <span aria-hidden="true"> / </span>{' '}
+              {snapshot.match.oversPerInnings} overs per innings
+            </p>
+          )}
+        </div>
+        {auth.notice && (
+          <div className={`${panel} mb-4`}>
+            Session restore: {auth.notice}{' '}
+            <button disabled={auth.restoring} className={secondary} onClick={auth.retry}>
+              Retry session
+            </button>
+          </div>
+        )}
+        {live.problem && (
+          <section
+            role="alert"
+            className={`${panel} mb-4 flex flex-wrap items-center justify-between gap-3`}
           >
-            Retry
-          </button>
-        ) : null}
-      </section>
-    </main>
+            <div>
+              <h2 className="font-bold">Match update unavailable</h2>
+              <p className="text-sm text-muted">{live.problem}</p>
+            </div>
+            <button className={secondary} onClick={live.retry}>
+              Retry
+            </button>
+          </section>
+        )}
+        {live.loading ? (
+          <Skeleton />
+        ) : (
+          snapshot && (
+            <>
+              {tab === 'match' && (
+                <MatchView
+                  snapshot={snapshot}
+                  card={card}
+                  entries={entries}
+                  balls={balls}
+                  ask={() => {
+                    location.hash = 'ask';
+                    if (!auth.session && !auth.restoring) signin();
+                  }}
+                />
+              )}
+              {tab === 'scorecard' && <Scorecard card={card} match={snapshot.match} />}
+              {tab === 'commentary' && <CommentaryFeed entries={entries} />}
+            </>
+          )
+        )}
+        <div hidden={tab !== 'ask' || live.loading || !snapshot}>
+          <AskPanel
+            key={auth.session?.token ? 'user-' + auth.session.user.id : 'guest'}
+            session={auth.session}
+            restoring={auth.restoring}
+            signin={signin}
+            logout={logout}
+          />
+        </div>
+      </main>
+      <Nav mobile tab={tab} />
+      {dialog && (
+        <AuthDialog
+          close={() => setDialog(false)}
+          success={(value) => {
+            auth.save(value);
+            setDialog(false);
+          }}
+        />
+      )}
+    </>
   );
 }

@@ -1,1 +1,45 @@
 @import 'tailwindcss';
+
+@theme {
+  --color-night: #0b171a;
+  --color-panel: #142527;
+  --color-raised: #243b3b;
+  --color-line: #395050;
+  --color-cream: #faf6e9;
+  --color-muted: #bacac4;
+  --color-gold: #ffcf70;
+  --color-mint: #98e0ba;
+  --animate-arrive: arrive 180ms ease-out;
+  @keyframes arrive {
+    from {
+      opacity: 0.5;
+      transform: translateY(3px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+}
+@layer base {
+  html {
+    color-scheme: dark;
+    background: var(--color-night);
+  }
+  body {
+    min-height: 100dvh;
+    background: radial-gradient(ellipse at 80% 0%, #18312e 0, transparent 55%), var(--color-night);
+    color: var(--color-cream);
+    font-family: system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-gold);
+    outline-offset: 2px;
+  }
+  button:enabled,
+  a {
+    cursor: pointer;
+  }
+}
