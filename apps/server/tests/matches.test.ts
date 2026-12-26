@@ -459,18 +459,11 @@ describe('matches', () => {
         bowler: 'Bina',
         runsOffBat: 1,
       })
-      .expect(201);
+      .expect(409);
 
     const afterCompleted = await request(app).get('/api/matches/demo').expect(200);
     expect(afterCompleted.body.match).toMatchObject({ status: 'completed', currentInnings: 2 });
-    expect(afterCompleted.body.score).toEqual({
-      innings: 2,
-      runs: 5,
-      wickets: 0,
-      legalBalls: 2,
-      overs: '0.2',
-      runRate: 15,
-    });
+    expect(afterCompleted.body.score).toEqual(afterUpcoming.body.score);
   });
 
   it('returns scorecards from persisted balls and selects cycles with the default rule', async () => {

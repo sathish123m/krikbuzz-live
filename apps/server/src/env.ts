@@ -17,7 +17,7 @@ const envSchema = z.object({
   DATABASE_URL: postgresUrlSchema,
   JWT_SECRET: z.string().min(32),
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
-  CORS_ORIGIN: z.url().default('http://localhost:5173'),
+  CORS_ORIGIN: z.url().optional(),
   JWT_EXPIRES_IN: z.string().min(1).default('7d'),
   BCRYPT_ROUNDS: z.coerce.number().int().min(4).max(15).default(10),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -59,7 +59,12 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
     throw new EnvValidationError(issues);
   }
 
-  return result.data;
+  const env = result.data;
+  return {
+    ...env,
+    CORS_ORIGIN:
+      env.CORS_ORIGIN ?? (env.NODE_ENV === 'production' ? undefined : 'http://localhost:5173'),
+  };
 }
 
 function shouldLoadRootDotEnv(): boolean {

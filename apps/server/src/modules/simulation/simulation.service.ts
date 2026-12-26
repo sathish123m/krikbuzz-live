@@ -1,4 +1,4 @@
-import { and, count as countRows, desc, eq } from 'drizzle-orm';
+import { count as countRows, desc, eq, sql } from 'drizzle-orm';
 import { db, type Database } from '../../db/client.js';
 import { balls, matches } from '../../db/schema.js';
 import { createRealtimeHub, type RealtimeHub } from '../../realtime/hub.js';
@@ -15,7 +15,7 @@ import {
 } from '../predictions/settlement.service.js';
 import { generateMatchScript } from './script.js';
 
-export type SimulationErrorCode = 'MATCH_NOT_FOUND' | 'MATCH_COMPLETED';
+export type SimulationErrorCode = 'MATCH_NOT_FOUND' | 'MATCH_COMPLETED' | 'SIMULATION_IN_PROGRESS';
 
 export class SimulationServiceError extends Error {
   readonly status: number;
@@ -77,67 +77,85 @@ export function createSimulationService(
     return match;
   }
 
+  async function advance(matchId: string, count: number): Promise<SimulateMatchResult> {
+    const match = await getMatchSummary(matchId);
+
+    if (!match) {
+      throw new SimulationServiceError(404, 'MATCH_NOT_FOUND', 'Match not found');
+    }
+    if (match.status === 'completed') {
+      throw new SimulationServiceError(409, 'MATCH_COMPLETED', 'Match is already completed');
+    }
+
+    // Read the script position and ledger revision from the same DB snapshot.
+    const [position] = await database
+      .select({
+        cycle: balls.cycle,
+        count: countRows(),
+        lastSeq: sql<number>`max(max(${balls.seq})) over ()`,
+      })
+      .from(balls)
+      .where(eq(balls.matchId, matchId))
+      .groupBy(balls.cycle)
+      .orderBy(desc(balls.cycle))
+      .limit(1);
+    const latestCycle = position?.cycle ?? 1;
+    const existingCount = position?.count ?? 0;
+
+    const script = generateMatchScript({ ...match, cycle: latestCycle });
+    const selected = script.slice(existingCount, existingCount + count);
+    const ingested: BallDto[] = [];
+
+    for (let index = 0; index < selected.length; index += 1) {
+      const scriptBall = selected[index];
+      if (!scriptBall) {
+        continue;
+      }
+
+      const scriptIndex = existingCount + index;
+      const isFinalBall = scriptIndex === script.length - 1;
+      const ball = await matchesService.ingestBall(matchId, scriptBall, {
+        markCompleted: isFinalBall,
+        expectedSeq: (position?.lastSeq ?? 0) + index + 1,
+      });
+
+      await settlementService.settleCompletedOvers(matchId);
+      realtimeHub.publishBall(matchId, ball);
+      try {
+        commentaryService.onBallCommitted(matchId, ball);
+      } catch {
+        // Commentary must never break simulation or ball publishing.
+      }
+      ingested.push(ball);
+    }
+
+    const refreshedMatch = await getMatchSummary(matchId);
+    if (!refreshedMatch) {
+      throw new SimulationServiceError(404, 'MATCH_NOT_FOUND', 'Match not found');
+    }
+
+    return {
+      balls: ingested,
+      match: refreshedMatch,
+      completed: refreshedMatch.status === 'completed',
+    };
+  }
+  const running = new Set<string>();
   return {
-    async simulateMatch(matchId: string, count: number): Promise<SimulateMatchResult> {
-      const match = await getMatchSummary(matchId);
-
-      if (!match) {
-        throw new SimulationServiceError(404, 'MATCH_NOT_FOUND', 'Match not found');
+    async simulateMatch(matchId, count) {
+      if (running.has(matchId)) {
+        throw new SimulationServiceError(
+          409,
+          'SIMULATION_IN_PROGRESS',
+          'Simulation already in progress',
+        );
       }
-      if (match.status === 'completed') {
-        throw new SimulationServiceError(409, 'MATCH_COMPLETED', 'Match is already completed');
+      running.add(matchId);
+      try {
+        return await advance(matchId, count);
+      } finally {
+        running.delete(matchId);
       }
-
-      const [latestCycleRow] = await database
-        .select({ cycle: balls.cycle })
-        .from(balls)
-        .where(eq(balls.matchId, matchId))
-        .orderBy(desc(balls.cycle))
-        .limit(1);
-      const latestCycle = latestCycleRow?.cycle ?? 1;
-
-      const [existingCountRow] = await database
-        .select({ value: countRows() })
-        .from(balls)
-        .where(and(eq(balls.matchId, matchId), eq(balls.cycle, latestCycle)));
-      const existingCount = existingCountRow?.value ?? 0;
-
-      const script = generateMatchScript({ ...match, cycle: latestCycle });
-      const selected = script.slice(existingCount, existingCount + count);
-      const ingested: BallDto[] = [];
-
-      for (let index = 0; index < selected.length; index += 1) {
-        const scriptBall = selected[index];
-        if (!scriptBall) {
-          continue;
-        }
-
-        const scriptIndex = existingCount + index;
-        const isFinalBall = scriptIndex === script.length - 1;
-        const ball = await matchesService.ingestBall(matchId, scriptBall, {
-          markCompleted: isFinalBall,
-        });
-
-        await settlementService.settleCompletedOvers(matchId);
-        realtimeHub.publishBall(matchId, ball);
-        try {
-          commentaryService.onBallCommitted(matchId, ball);
-        } catch {
-          // Commentary must never break simulation or ball publishing.
-        }
-        ingested.push(ball);
-      }
-
-      const refreshedMatch = await getMatchSummary(matchId);
-      if (!refreshedMatch) {
-        throw new SimulationServiceError(404, 'MATCH_NOT_FOUND', 'Match not found');
-      }
-
-      return {
-        balls: ingested,
-        match: refreshedMatch,
-        completed: refreshedMatch.status === 'completed',
-      };
     },
   };
 }

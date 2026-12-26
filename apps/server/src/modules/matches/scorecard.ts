@@ -61,11 +61,11 @@ export interface CycleScorecard {
   innings: InningsScorecard[];
 }
 
-function formatOvers(legalBalls: number): string {
+export function formatOvers(legalBalls: number): string {
   return `${Math.floor(legalBalls / 6)}.${legalBalls % 6}`;
 }
 
-function calculateRunRate(runs: number, legalBalls: number): number {
+export function calculateRunRate(runs: number, legalBalls: number): number {
   if (legalBalls === 0) {
     return 0;
   }

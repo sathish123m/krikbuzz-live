@@ -79,12 +79,12 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; font-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+      "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; font-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
     );
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
-    res.setHeader('Cross-Origin-Embedder-Policy', 'unsafe-none');
+    res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     res.setHeader('Strict-Transport-Security', 'max-age=63072000; includeSubDomains');
     next();
@@ -97,7 +97,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
     next();
   });
 
-  app.use(cors({ origin: corsOrigin }));
+  app.use(cors({ origin: corsOrigin ? [corsOrigin] : false }));
 
   app.use('/api', express.json({ strict: false }));
   app.use('/api', (_req, res, next) => {
@@ -155,12 +155,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
         next();
         return;
       }
-      if (
-        path.posix.basename(req.path).includes('.') &&
-        req.path !== '/robots.txt' &&
-        req.path !== '/favicon.ico' &&
-        req.path !== '/manifest.webmanifest'
-      ) {
+      if (path.posix.basename(req.path).includes('.') || req.path.startsWith('/assets/')) {
         res.status(404).json(errorBody('NOT_FOUND', 'Not found', res.locals.requestId as string));
         return;
       }

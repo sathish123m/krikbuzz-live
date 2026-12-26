@@ -318,11 +318,14 @@ describe('simulator API', () => {
   it('completes the script within one large count, returns 409 afterwards, and matches the scorecard', async () => {
     const adminToken = await loginAs(app, DEMO_ADMIN_ACCOUNT);
     const expectedScript = generateMatchScript(demoScriptMatch);
-    const response = await request(app)
-      .post('/api/matches/demo/simulate')
-      .set('authorization', `Bearer ${adminToken}`)
-      .send({ count: 300 })
-      .expect(200);
+    const simulate = () =>
+      request(app)
+        .post('/api/matches/demo/simulate')
+        .set('authorization', `Bearer ${adminToken}`)
+        .send({ count: 300 });
+    const concurrent = await Promise.all([simulate(), simulate()]);
+    expect(concurrent.map((result) => result.status).sort()).toEqual([200, 409]);
+    const response = concurrent.find((result) => result.status === 200)!;
 
     expect(response.body.completed).toBe(true);
     expect(response.body.match.status).toBe('completed');
@@ -330,6 +333,13 @@ describe('simulator API', () => {
     expect((response.body.balls as Array<{ seq: number }>).map((ball) => ball.seq)).toEqual(
       Array.from({ length: expectedScript.length }, (_, index) => index + 1),
     );
+    expect(await countStoredBalls()).toBe(expectedScript.length);
+    const manual = await request(app)
+      .post('/api/matches/demo/balls')
+      .set('authorization', `Bearer ${adminToken}`)
+      .send(expectedScript[0])
+      .expect(409);
+    expect(manual.body.code).toBe('MATCH_COMPLETED');
     expect(await countStoredBalls()).toBe(expectedScript.length);
 
     const further = await request(app)

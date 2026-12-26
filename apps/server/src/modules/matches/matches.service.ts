@@ -4,12 +4,15 @@ import { balls, matches } from '../../db/schema.js';
 import type { BallsListQuery, IngestBallInput, MatchReadQuery } from './matches.schema.js';
 import {
   buildCycleScorecard,
+  formatOvers,
+  calculateRunRate,
   type InningsScore,
   type InningsScorecard,
   type MatchSummary,
 } from './scorecard.js';
 
-export type MatchesErrorCode = 'MATCH_NOT_FOUND' | 'INVALID_BODY';
+export type MatchesErrorCode =
+  'MATCH_NOT_FOUND' | 'INVALID_BODY' | 'MATCH_COMPLETED' | 'MATCH_CHANGED';
 
 export class MatchesServiceError extends Error {
   readonly status: number;
@@ -122,6 +125,7 @@ export function toBallDto(row: BallRow): BallDto {
 
 export interface IngestBallOptions {
   markCompleted?: boolean;
+  expectedSeq?: number;
 }
 
 export interface MatchesService {
@@ -180,8 +184,29 @@ export function createMatchesService(database: Database = db): MatchesService {
     async getMatch(matchId: string, query: MatchReadQuery): Promise<MatchReadResponse> {
       const match = await getMatchOrThrow(matchId);
       const cycle = await resolveCycle(matchId, query.cycle);
-      const cycleBalls = await selectCycleBalls(matchId, cycle);
-      const { score } = buildCycleScorecard(match, cycleBalls);
+      const [totals] = await database
+        .select({
+          runs: sql<number>`coalesce(sum(${balls.runsOffBat} + ${balls.extraRuns}), 0)::int`,
+          wickets: sql<number>`count(*) filter (where ${balls.isWicket})::int`,
+          legalBalls: sql<number>`count(*) filter (where ${balls.isLegal})::int`,
+        })
+        .from(balls)
+        .where(
+          and(
+            eq(balls.matchId, matchId),
+            eq(balls.cycle, cycle),
+            eq(balls.innings, match.currentInnings),
+          ),
+        );
+      const { runs, wickets, legalBalls } = totals!;
+      const score = {
+        innings: match.currentInnings,
+        runs,
+        wickets,
+        legalBalls,
+        overs: formatOvers(legalBalls),
+        runRate: calculateRunRate(runs, legalBalls),
+      };
 
       return { match, cycle, score };
     },
@@ -240,6 +265,9 @@ export function createMatchesService(database: Database = db): MatchesService {
           throw new MatchesServiceError(404, 'MATCH_NOT_FOUND', 'Match not found');
         }
 
+        if (lockedMatch.status === 'completed') {
+          throw new MatchesServiceError(409, 'MATCH_COMPLETED', 'Match is already completed');
+        }
         if (input.over >= lockedMatch.oversPerInnings) {
           throw new MatchesServiceError(400, 'INVALID_BODY', 'Invalid request body');
         }
@@ -253,6 +281,13 @@ export function createMatchesService(database: Database = db): MatchesService {
           .where(eq(balls.matchId, matchId));
 
         const seq = seqRow?.nextSeq ?? 1;
+        if (options.expectedSeq !== undefined && seq !== options.expectedSeq) {
+          throw new MatchesServiceError(
+            409,
+            'MATCH_CHANGED',
+            'Match advanced; refresh before simulating again',
+          );
+        }
 
         const [inserted] = await tx
           .insert(balls)

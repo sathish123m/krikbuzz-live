@@ -60,6 +60,37 @@ export function attachRealtimeGateway(
   const clients = new Set<WebSocket>();
   let closed = false;
 
+  // Only group subscribers waiting BEFORE the query starts. Sharing an older
+  // in-flight snapshot could miss a commit made before a later subscription.
+  const pageSize = 200;
+  async function readPage(matchId: string, afterSeq: number) {
+    const rows = await database
+      .select({ id: matches.id, ball: ballSelection })
+      .from(matches)
+      .leftJoin(balls, and(eq(matches.id, balls.matchId), gt(balls.seq, afterSeq)))
+      .where(eq(matches.id, matchId))
+      .orderBy(asc(balls.seq))
+      .limit(pageSize);
+    if (!rows.length) return undefined;
+    return rows.flatMap(({ ball }) =>
+      ball
+        ? [{ seq: ball.seq, json: JSON.stringify({ type: 'ball', ball: toBallDto(ball) }) }]
+        : [],
+    );
+  }
+  const waiting = new Map<string, ReturnType<typeof readPage>>();
+  function replayPage(matchId: string, afterSeq: number) {
+    const key = `${matchId}:${afterSeq}`;
+    const existing = waiting.get(key);
+    if (existing) return existing;
+    const page = new Promise<void>((resolve) => setImmediate(resolve)).then(() => {
+      waiting.delete(key);
+      return readPage(matchId, afterSeq);
+    });
+    waiting.set(key, page);
+    return page;
+  }
+
   const handleUpgrade = (request: IncomingMessage, socket: Duplex, head: Buffer): void => {
     let url: URL;
 
@@ -134,21 +165,6 @@ export function attachRealtimeGateway(
     const { matchId, afterSeq } = parsedQuery.value;
 
     const initialize = async (): Promise<void> => {
-      const [match] = await database
-        .select({ id: matches.id })
-        .from(matches)
-        .where(eq(matches.id, matchId))
-        .limit(1);
-
-      if (disconnected || socket.readyState !== socket.OPEN) {
-        return;
-      }
-
-      if (!match) {
-        sendErrorAndClose(socket, 'MATCH_NOT_FOUND', 'Match not found');
-        return;
-      }
-
       lastSent = afterSeq;
 
       subscription = hub.subscribe(
@@ -177,23 +193,18 @@ export function attachRealtimeGateway(
         },
       );
 
-      const backlog = await database
-        .select(ballSelection)
-        .from(balls)
-        .where(and(eq(balls.matchId, matchId), gt(balls.seq, afterSeq)))
-        .orderBy(asc(balls.seq));
-
-      if (disconnected || socket.readyState !== socket.OPEN) {
-        return;
-      }
-
-      for (const row of backlog) {
-        const ball = toBallDto(row);
-        if (ball.seq <= lastSent) {
-          continue;
+      while (!disconnected) {
+        const page = await replayPage(matchId, lastSent);
+        if (disconnected || socket.readyState !== socket.OPEN) return;
+        if (!page) {
+          sendErrorAndClose(socket, 'MATCH_NOT_FOUND', 'Match not found');
+          return;
         }
-        lastSent = ball.seq;
-        sendFrame(socket, { type: 'ball', ball });
+        for (const frame of page) {
+          socket.send(frame.json);
+          lastSent = frame.seq;
+        }
+        if (page.length < pageSize) break;
       }
 
       sendFrame(socket, { type: 'ready', matchId, lastSeq: lastSent });

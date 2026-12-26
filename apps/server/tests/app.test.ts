@@ -76,8 +76,9 @@ describe('HTTP surface', () => {
 
     try {
       await request(app).get('/missing.js').expect(404);
-      await request(app).get('/robots.txt').expect(200);
-      await request(app).get('/favicon.ico').expect(200);
+      await request(app).get('/robots.txt').expect(404);
+      await request(app).get('/favicon.ico').expect(404);
+      await request(app).get('/manifest.webmanifest').expect(404);
       await request(app).get('/client-route').expect(200);
     } finally {
       rmSync(webDistDir, { recursive: true, force: true });

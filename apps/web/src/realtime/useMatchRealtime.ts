@@ -28,7 +28,7 @@ export function useMatchRealtime() {
     let debounce: ReturnType<typeof setTimeout> | undefined;
     let heartbeat: ReturnType<typeof setInterval> | undefined;
     let paint = 0,
-      lastReady = 0,
+      cursor = 0,
       retries = 0;
     let busy = false,
       pending = false,
@@ -51,30 +51,56 @@ export function useMatchRealtime() {
         return;
       lines.set(line.seq, line);
     }
+    async function loadFeeds() {
+      async function loadPages<T extends { seq: number }>(
+        readPage: (afterSeq: number) => Promise<T[]>,
+        merge: (item: T) => void,
+      ) {
+        let afterSeq = 0;
+        while (!signal.aborted) {
+          const page = await readPage(afterSeq);
+          if (signal.aborted) return;
+          page.forEach(merge);
+          paintFeeds();
+          const last = page.at(-1);
+          if (page.length < 200 || !last || last.seq <= afterSeq) return;
+          afterSeq = last.seq;
+        }
+      }
+      await Promise.all([
+        loadPages(
+          async (after) =>
+            (await api<{ balls: Ball[] }>(`${path}/balls?limit=200&afterSeq=${after}`, { signal }))
+              .balls,
+          (ball) => deliveries.set(ball.seq, ball),
+        ),
+        loadPages(
+          async (after) =>
+            (
+              await api<{ entries: Commentary[] }>(
+                `${path}/commentary?limit=200&afterSeq=${after}`,
+                { signal },
+              )
+            ).entries,
+          mergeLine,
+        ),
+      ]);
+    }
     // Serialize snapshots; a ready frame promotes a queued score refresh to a full catch-up.
     async function refresh() {
       if (busy || signal.aborted) return;
       busy = true;
       const full = fullPending;
       pending = fullPending = false;
-      const [match, scorecard, history, commentary] = await Promise.allSettled([
+      const [match, scorecard, history] = await Promise.allSettled([
         api<Snapshot>(path, { signal }),
         api<Card>(`${path}/scorecard`, { signal }),
-        full ? api<{ balls: Ball[] }>(`${path}/balls?limit=200`, { signal }) : undefined,
-        full
-          ? api<{ entries: Commentary[] }>(`${path}/commentary?limit=200`, { signal })
-          : undefined,
+        full ? loadFeeds() : undefined,
       ]);
       if (signal.aborted) return;
       if (match.status === 'fulfilled') setSnapshot(match.value);
       if (scorecard.status === 'fulfilled') setCard(scorecard.value);
-      if (history.status === 'fulfilled')
-        history.value?.balls.forEach((ball) => deliveries.set(ball.seq, ball));
-      if (commentary.status === 'fulfilled') commentary.value?.entries.forEach(mergeLine);
-      if (full) paintFeeds();
-      const failure = [match, scorecard, history, commentary].find(
-        (result) => result.status === 'rejected',
-      );
+      const failure = [match, scorecard, history].find((result) => result.status === 'rejected');
       if (failure?.status === 'rejected') setProblem(explain(failure.reason));
       else if (full) setProblem('');
       setLoading(false);
@@ -84,8 +110,11 @@ export function useMatchRealtime() {
     function schedule(full: boolean, delay = 200) {
       pending = true;
       fullPending ||= full;
-      clearTimeout(debounce);
-      if (!busy) debounce = setTimeout(() => void refresh(), delay);
+      if (!busy && debounce === undefined)
+        debounce = setTimeout(() => {
+          debounce = undefined;
+          void refresh();
+        }, delay);
     }
     function connect() {
       if (signal.aborted || stopped) return;
@@ -95,7 +124,7 @@ export function useMatchRealtime() {
       }
       const url = new URL('/ws', location.href);
       url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      url.search = new URLSearchParams({ matchId: 'demo', afterSeq: String(lastReady) }).toString();
+      url.search = new URLSearchParams({ matchId: 'demo', afterSeq: String(cursor) }).toString();
       socket = new WebSocket(url);
       socket.onopen = () => {
         heartbeat = setInterval(() => {
@@ -110,12 +139,16 @@ export function useMatchRealtime() {
           return;
         }
         if (frame.type === 'ready') {
-          lastReady = frame.lastSeq;
           retries = 0;
           setConnection('Connected');
           void refreshChat();
           schedule(true, 0);
         } else if (frame.type === 'ball') {
+          if (frame.ball.seq > cursor + 1) {
+            socket?.close();
+            return;
+          }
+          cursor = Math.max(cursor, frame.ball.seq);
           deliveries.set(frame.ball.seq, frame.ball);
           paintFeeds();
           schedule(false);
