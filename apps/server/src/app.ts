@@ -74,6 +74,21 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
 
   app.disable('x-powered-by');
 
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; font-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+    );
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+    res.setHeader('Cross-Origin-Embedder-Policy', 'unsafe-none');
+    res.setHeader('Strict-Transport-Security', 'max-age=63072000; includeSubDomains');
+    next();
+  });
+
   app.use((req, res, next) => {
     const requestId = resolveRequestId(req);
     res.locals.requestId = requestId;
@@ -118,12 +133,32 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
   });
 
   if (webDistDir && webIndexPath && existsSync(webIndexPath)) {
-    app.use(express.static(webDistDir));
+    app.use(
+      express.static(webDistDir, {
+        setHeaders(res, filePath) {
+          if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else {
+            res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+          }
+        },
+      }),
+    );
     app.use((req, res, next) => {
       if (req.method !== 'GET' || req.path === '/api' || req.path.startsWith('/api/')) {
         next();
         return;
       }
+      if (
+        path.posix.basename(req.path).includes('.') &&
+        req.path !== '/robots.txt' &&
+        req.path !== '/favicon.ico' &&
+        req.path !== '/manifest.webmanifest'
+      ) {
+        res.status(404).json(errorBody('NOT_FOUND', 'Not found', res.locals.requestId as string));
+        return;
+      }
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(webIndexPath);
     });
   }

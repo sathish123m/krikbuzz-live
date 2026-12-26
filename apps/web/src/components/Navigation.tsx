@@ -54,7 +54,7 @@ export function Nav({
           <a
             key={id}
             href={`#${id}`}
-            aria-label={tabs[id]}
+            aria-label={mobile ? compact[id] : tabs[id]}
             aria-current={id === tab ? 'page' : undefined}
             className={`flex min-h-12 items-center justify-center gap-1.5 rounded-lg px-2 font-semibold hover:text-cream ${mobile ? 'flex-col py-2 text-xs' : 'px-3 text-sm'} ${id === tab ? 'bg-raised text-gold' : 'text-muted'}`}
           >

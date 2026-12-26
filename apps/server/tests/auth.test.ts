@@ -20,6 +20,8 @@ import {
   requireRole,
 } from '../src/modules/auth/auth.middleware.js';
 import { createAuthService } from '../src/modules/auth/auth.service.js';
+import { createAuthRouter } from '../src/modules/auth/auth.routes.js';
+import { createSlidingWindowRateLimiter } from '../src/http/rate-limit.js';
 import { resetDatabase } from './helpers/db.js';
 
 const TEST_CORS_ORIGIN = 'http://localhost:5173';
@@ -259,6 +261,47 @@ describe('auth', () => {
       'INVALID_CREDENTIALS',
       'Invalid email or password',
     );
+  });
+
+  it('rate limits login and signup attempts with Retry-After', async () => {
+    const loginLimiter = createSlidingWindowRateLimiter({ max: 2, windowMs: 60_000 });
+    const signupLimiter = createSlidingWindowRateLimiter({ max: 1, windowMs: 60_000 });
+    const authService = createAuthService(db);
+    const app = createApp({
+      corsOrigin: TEST_CORS_ORIGIN,
+      readinessProbe: async () => true,
+      authRouter: createAuthRouter({
+        authService,
+        loginRateLimiter: loginLimiter,
+        signupRateLimiter: signupLimiter,
+      }),
+    });
+
+    await request(app)
+      .post('/api/auth/login')
+      .send({ email: 'limit-login@example.com', password: 'WrongPassword1!' })
+      .expect(401);
+    await request(app)
+      .post('/api/auth/login')
+      .send({ email: 'limit-login@example.com', password: 'WrongPassword1!' })
+      .expect(401);
+    const limitedLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ email: 'limit-login@example.com', password: 'WrongPassword1!' })
+      .expect(429);
+    expect(limitedLogin.headers['retry-after']).toBeTruthy();
+    expect(limitedLogin.body.code).toBe('RATE_LIMITED');
+
+    await request(app)
+      .post('/api/auth/signup')
+      .send({ email: 'limit-signup@example.com', password: 'Password123!', name: 'Limit Fan' })
+      .expect(201);
+    const limitedSignup = await request(app)
+      .post('/api/auth/signup')
+      .send({ email: 'limit-signup@example.com', password: 'Password123!', name: 'Limit Fan' })
+      .expect(429);
+    expect(limitedSignup.headers['retry-after']).toBeTruthy();
+    expect(limitedSignup.body.code).toBe('RATE_LIMITED');
   });
 
   it('rejects invalid login bodies and extra fields', async () => {

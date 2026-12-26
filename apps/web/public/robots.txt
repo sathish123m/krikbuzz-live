@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://krikbuzz-live-mzq4.onrender.com/sitemap.xml

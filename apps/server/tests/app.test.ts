@@ -54,6 +54,33 @@ describe('HTTP surface', () => {
     expect(JSON.stringify(response.body)).not.toContain('stack');
   });
 
+  it('sets baseline security headers and disables the powered-by header', async () => {
+    const response = await request(createTestApp()).get('/api/health').expect(200);
+
+    expect(response.headers['x-powered-by']).toBeUndefined();
+    expect(response.headers['x-content-type-options']).toBe('nosniff');
+    expect(response.headers['x-frame-options']).toBe('DENY');
+    expect(response.headers['content-security-policy']).toContain("frame-ancestors 'none'");
+    expect(response.headers['referrer-policy']).toBe('strict-origin-when-cross-origin');
+    expect(response.headers['permissions-policy']).toContain('camera=()');
+    expect(response.headers['strict-transport-security']).toContain('max-age=63072000');
+  });
+
+  it('returns 404 for missing static assets instead of serving the SPA shell', async () => {
+    const webDistDir = mkdtempSync(path.join(tmpdir(), 'krikbuzz-web-assets-'));
+    writeFileSync(path.join(webDistDir, 'index.html'), '<!doctype html><title>test</title>');
+    const app = createApp({ corsOrigin: TEST_CORS_ORIGIN, webDistDir });
+
+    try {
+      await request(app).get('/missing.js').expect(404);
+      await request(app).get('/robots.txt').expect(200);
+      await request(app).get('/favicon.ico').expect(200);
+      await request(app).get('/client-route').expect(200);
+    } finally {
+      rmSync(webDistDir, { recursive: true, force: true });
+    }
+  });
+
   it('reuses a sane incoming request id and replaces an invalid one', async () => {
     const reused = await request(createTestApp())
       .get('/api/health')
