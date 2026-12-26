@@ -85,6 +85,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
     res.setHeader('Cross-Origin-Embedder-Policy', 'unsafe-none');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     res.setHeader('Strict-Transport-Security', 'max-age=63072000; includeSubDomains');
     next();
   });
@@ -99,6 +100,11 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
   app.use(cors({ origin: corsOrigin }));
 
   app.use('/api', express.json({ strict: false }));
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    res.setHeader('Pragma', 'no-cache');
+    next();
+  });
 
   app.get('/api/health', (_req, res) => {
     const body: HealthResponse = { status: 'ok' };

@@ -64,6 +64,9 @@ describe('HTTP surface', () => {
     expect(response.headers['referrer-policy']).toBe('strict-origin-when-cross-origin');
     expect(response.headers['permissions-policy']).toContain('camera=()');
     expect(response.headers['strict-transport-security']).toContain('max-age=63072000');
+    expect(response.headers['cross-origin-resource-policy']).toBe('same-origin');
+    expect(response.headers['cache-control']).toContain('no-store');
+    expect(response.headers['pragma']).toBe('no-cache');
   });
 
   it('returns 404 for missing static assets instead of serving the SPA shell', async () => {
