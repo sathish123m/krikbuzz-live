@@ -11,6 +11,7 @@
     "dev": "pnpm --parallel --filter @krikbuzz/server --filter @krikbuzz/web run dev",
     "build": "pnpm -r --if-present run build",
     "test": "pnpm -r --if-present run test",
+    "load:test": "node scripts/load-reconnect.mjs",
     "typecheck": "pnpm -r run typecheck",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

@@ -1,0 +1,24 @@
+name: Keepalive
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: keepalive
+  cancel-in-progress: true
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check HTTP status
+        shell: bash
+        run: |
+          status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            --connect-timeout 10 --max-time 60 --retry 2 --retry-all-errors \
+            'https://krikbuzz-live-mzq4.onrender.com/api/health') || { echo "${status:-000}"; exit 1; }
+          echo "$status"
+          [[ "$status" =~ ^2[0-9][0-9]$ ]]
