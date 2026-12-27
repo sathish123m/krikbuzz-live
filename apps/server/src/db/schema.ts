@@ -5,6 +5,7 @@ import {
   check,
   index,
   integer,
+  jsonb,
   pgEnum,
   pgTable,
   text,
@@ -17,6 +18,7 @@ import {
 export const userRoleEnum = pgEnum('user_role', ['fan', 'admin']);
 export const matchStatusEnum = pgEnum('match_status', ['upcoming', 'live', 'completed']);
 export const predictionBucketEnum = pgEnum('prediction_bucket', ['0-5', '6-10', '11+']);
+export const matchSourceEnum = pgEnum('match_source', ['club', 'provider']);
 
 export const rateLimitAttempts = pgTable(
   'rate_limit_attempts',
@@ -29,6 +31,19 @@ export const rateLimitAttempts = pgTable(
     index('rate_limit_expiry_idx').on(table.expiresAt),
   ],
 );
+
+export interface OfficialInnings {
+  team: string;
+  number: number;
+  runs: number;
+  wickets: number;
+  overs: number;
+}
+
+export interface OfficialScoreSnapshot {
+  innings: OfficialInnings[];
+  capturedAt: string;
+}
 
 export const users = pgTable('users', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -50,6 +65,10 @@ export const matches = pgTable(
     oversPerInnings: integer('overs_per_innings').notNull().default(20),
     status: matchStatusEnum('status').notNull().default('upcoming'),
     currentInnings: integer('current_innings').notNull().default(1),
+    source: matchSourceEnum('source').notNull().default('club'),
+    competition: varchar('competition', { length: 120 }).notNull().default(''),
+    statusLabel: varchar('status_label', { length: 80 }).notNull().default(''),
+    officialScore: jsonb('official_score').$type<OfficialScoreSnapshot | null>(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [check('matches_overs_per_innings_positive', sql`${table.oversPerInnings} > 0`)],
@@ -76,10 +95,12 @@ export const balls = pgTable(
     dismissedBatter: varchar('dismissed_batter', { length: 80 }),
     dismissalType: varchar('dismissal_type', { length: 32 }),
     commentary: text('commentary'),
+    providerBallId: integer('provider_ball_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     unique('balls_match_id_seq_unique').on(table.matchId, table.seq),
+    unique('balls_match_provider_ball_unique').on(table.matchId, table.providerBallId),
     index('balls_match_cycle_innings_over_idx').on(
       table.matchId,
       table.cycle,

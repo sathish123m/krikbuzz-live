@@ -40,7 +40,7 @@ export interface CommentaryListResult {
 
 export interface CommentaryService {
   listCommentary(matchId: string, query: CommentaryListQuery): Promise<CommentaryListResult>;
-  onBallCommitted(matchId: string, ball: BallDto): void;
+  onBallCommitted(matchId: string, ball: BallDto, options?: { useAi?: boolean }): void;
   flush(): Promise<void>;
 }
 
@@ -332,13 +332,13 @@ export function createCommentaryService(options: CommentaryServiceOptions = {}):
       return { matchId, cycle, entries };
     },
 
-    onBallCommitted(matchId: string, ball: BallDto): void {
+    onBallCommitted(matchId: string, ball: BallDto, options: { useAi?: boolean } = {}): void {
       try {
         if (getCached(matchId, ball.seq)) {
           return;
         }
 
-        if (!aiProvider.isConfigured()) {
+        if (options.useAi === false || !aiProvider.isConfigured()) {
           publishDraft(matchId, ball, buildDeterministicCommentary(ball));
           return;
         }

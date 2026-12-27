@@ -1,9 +1,10 @@
 import { and, asc, desc, eq, lte } from 'drizzle-orm';
 import { buildNumericTokens } from '../../ai/grounding.js';
 import type { Database } from '../../db/client.js';
-import { balls, matches } from '../../db/schema.js';
+import { balls, matches, type OfficialScoreSnapshot } from '../../db/schema.js';
 import { AnalysisServiceError } from './analysis.errors.js';
 import { ballSelection, type BallDto, type BallRow } from '../matches/matches.service.js';
+import { mergeOfficialScorecard, officialCurrentScore } from '../matches/official-score.js';
 import {
   buildCycleScorecard,
   type InningsScore,
@@ -19,6 +20,10 @@ export interface MatchFacts {
   oversPerInnings: number;
   status: MatchStatus;
   currentInnings: number;
+  source: 'club' | 'provider';
+  competition: string;
+  statusLabel: string;
+  officialScore: OfficialScoreSnapshot | null;
 }
 
 export interface BallFacts {
@@ -79,6 +84,10 @@ const matchSelection = {
   oversPerInnings: matches.oversPerInnings,
   status: matches.status,
   currentInnings: matches.currentInnings,
+  source: matches.source,
+  competition: matches.competition,
+  statusLabel: matches.statusLabel,
+  officialScore: matches.officialScore,
 } as const;
 
 function toMatchFacts(row: {
@@ -89,6 +98,10 @@ function toMatchFacts(row: {
   oversPerInnings: number;
   status: MatchStatus;
   currentInnings: number;
+  source: 'club' | 'provider';
+  competition: string;
+  statusLabel: string;
+  officialScore: OfficialScoreSnapshot | null;
 }): MatchFacts {
   return {
     title: row.title,
@@ -98,6 +111,10 @@ function toMatchFacts(row: {
     oversPerInnings: row.oversPerInnings,
     status: row.status,
     currentInnings: row.currentInnings,
+    source: row.source,
+    competition: row.competition,
+    statusLabel: row.statusLabel,
+    officialScore: row.officialScore,
   };
 }
 
@@ -133,11 +150,17 @@ export function bowlingTeamForInnings(
 }
 
 function baseMatchFactLines(match: MatchFacts): string[] {
-  return [
+  const lines = [
     `Match: ${match.title} at ${match.venue}.`,
     `Teams: ${match.homeTeam} against ${match.awayTeam}.`,
     `Overs per innings: ${match.oversPerInnings}.`,
   ];
+  if (match.source === 'provider') {
+    lines.push('Data source: official live cricket score feed.');
+    if (match.competition) lines.push(`Competition: ${match.competition}.`);
+    if (match.statusLabel) lines.push(`Provider status: ${match.statusLabel}.`);
+  }
+  return lines;
 }
 
 function inningsFactLines(innings: InningsScorecard, match: MatchFacts): string[] {
@@ -311,19 +334,36 @@ export async function buildMatchFactSheet(
   const cycle = latestCycleRow?.cycle ?? 1;
 
   const rows = await selectCycleBalls(database, matchId, cycle);
-  const scorecard = buildCycleScorecard(match, rows);
+  const computed = buildCycleScorecard(match, rows);
+  const isProvider = match.source === 'provider';
+  const official = isProvider
+    ? officialCurrentScore(match.officialScore, match.currentInnings)
+    : null;
+  const score = official ?? computed.score;
+  const innings =
+    isProvider && match.officialScore
+      ? mergeOfficialScorecard(match.officialScore, computed.innings)
+      : computed.innings;
   const recentBalls = rows.slice(-10).map(toBallFacts);
+  const hasBallDetail = innings.some(
+    (entry) => entry.batting.length > 0 || entry.bowling.length > 0,
+  );
 
   const facts = [
     ...baseMatchFactLines(match),
     `Status: ${match.status}.`,
     `Match current innings: ${match.currentInnings}.`,
     `Latest cycle: ${cycle}.`,
-    `Current score: ${scorecard.score.runs}/${scorecard.score.wickets} in ${scorecard.score.overs} overs (${Math.floor(scorecard.score.legalBalls / 6)} completed overs and ${scorecard.score.legalBalls % 6} balls into the current over), legal balls ${scorecard.score.legalBalls}, run rate ${scorecard.score.runRate}, innings ${scorecard.score.innings}.`,
+    `${official ? 'Official current score' : 'Current score'}: ${score.runs}/${score.wickets} in ${score.overs} overs (${Math.floor(score.legalBalls / 6)} completed overs and ${score.legalBalls % 6} balls into the current over), legal balls ${score.legalBalls}, run rate ${score.runRate}, innings ${score.innings}.`,
   ];
 
-  for (const innings of scorecard.innings) {
-    facts.push(...inningsFactLines(innings, match));
+  for (const inning of innings) {
+    facts.push(...inningsFactLines(inning, match));
+  }
+  if (isProvider && !hasBallDetail) {
+    facts.push(
+      'Ball-by-ball batting and bowling figures are not available from the provider feed for this match.',
+    );
   }
 
   if (recentBalls.length > 0) {
@@ -333,8 +373,8 @@ export async function buildMatchFactSheet(
     }
   }
 
-  const firstInnings = scorecard.innings.find((entry) => entry.innings === 1);
-  const secondInnings = scorecard.innings.find((entry) => entry.innings === 2);
+  const firstInnings = innings.find((entry) => entry.innings === 1);
+  const secondInnings = innings.find((entry) => entry.innings === 2);
   let target: TargetFacts | null = null;
 
   if (firstInnings && (match.currentInnings >= 2 || secondInnings !== undefined)) {
@@ -362,8 +402,8 @@ export async function buildMatchFactSheet(
     kind: 'match' as const,
     match,
     cycle,
-    score: scorecard.score,
-    scorecard: scorecard.innings,
+    score,
+    scorecard: innings,
     recentBalls,
     target,
   });

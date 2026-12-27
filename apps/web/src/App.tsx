@@ -1,84 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import type { LiveDirectory, LiveFixture } from '@krikbuzz/shared';
+import type { LiveDirectory } from '@krikbuzz/shared';
 import { api, explain } from './api/client';
 import { MatchContext } from './api/match-context';
 import { useSession } from './auth/useSession';
 import { AuthDialog } from './auth/AuthDialog';
 import { ClubCentre } from './ClubCentre';
 import { eyebrow, field, panel, primary, secondary } from './components/ui';
-
-function Broadcast({ fixture }: { fixture: LiveFixture }) {
-  return (
-    <>
-      <section className={panel}>
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <p className={eyebrow}>{fixture.competition}</p>
-            <h2 className="mt-2 text-3xl font-black tracking-tight">{fixture.title}</h2>
-          </div>
-          <span className="rounded-full border border-line px-3 py-1 text-xs font-bold uppercase tracking-widest text-mint">
-            {fixture.status}
-          </span>
-        </div>
-        {fixture.venue && <p className="mt-2 text-sm text-muted">{fixture.venue}</p>}
-        {fixture.innings.length ? (
-          <div className="mt-5 divide-y divide-line border-t border-line">
-            {fixture.innings.map((innings, index) => (
-              <div
-                key={`${innings.team}-${innings.number}-${index}`}
-                className="flex flex-wrap items-baseline justify-between gap-2 py-3"
-              >
-                <span className="font-semibold">
-                  {innings.team}
-                  <small className="ml-2 text-muted">Innings {innings.number}</small>
-                </span>
-                <strong className="text-xl text-gold">
-                  {innings.runs}/{innings.wickets}
-                  <small className="ml-2 font-medium text-cream">{innings.overs} ov</small>
-                </strong>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p className="mt-5 border-t border-line pt-4 text-muted">
-            Awaiting the first official score from the match feed.
-          </p>
-        )}
-      </section>
-      <section className={panel}>
-        <p className={eyebrow}>Score updates</p>
-        <h2 className="mt-1 text-xl font-bold">Live commentary</h2>
-        <p className="mt-2 text-sm text-muted">
-          Generated from confirmed scoreboard changes, not simulated deliveries. Each update is
-          labelled as AI commentary or the raw score feed.
-        </p>
-        {fixture.commentary.length ? (
-          <ol className="mt-4 divide-y divide-line border-t border-line">
-            {fixture.commentary.map((line, index) => (
-              <li key={`${line.at}-${index}`} className="py-3">
-                <p className="leading-relaxed">{line.text}</p>
-                <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted">
-                  <span
-                    className={`inline-block rounded border px-2 py-0.5 font-medium ${
-                      line.source === 'ai' ? 'border-mint/50 text-mint' : 'border-line text-muted'
-                    }`}
-                  >
-                    {line.source === 'ai' ? 'AI commentary' : 'Score feed'}
-                  </span>
-                  <time dateTime={line.at}>{new Date(line.at).toLocaleTimeString()}</time>
-                </div>
-              </li>
-            ))}
-          </ol>
-        ) : (
-          <p className="mt-5 border-t border-line pt-4 text-sm text-muted">
-            No score updates yet for this match.
-          </p>
-        )}
-      </section>
-    </>
-  );
-}
 
 function StartClub({
   token,
@@ -204,7 +131,7 @@ export default function App() {
   const external = local
     ? undefined
     : (directory?.fixtures.find((item) => item.id === selection) ?? directory?.fixtures[0]);
-  const selectValue = selectedEntry?.id ?? '';
+  const selectValue = selectedEntry?.id ?? external?.id ?? '';
 
   function created(match: { id: string; title: string }) {
     setDirectory((current) =>
@@ -312,6 +239,15 @@ export default function App() {
             onMatchFinished={() => refresh((value) => value + 1)}
           />
         </MatchContext.Provider>
+      ) : external ? (
+        <MatchContext.Provider value={external.id}>
+          <ClubCentre
+            key={external.id}
+            auth={auth}
+            signin={() => setDialog(true)}
+            providerFixture={external}
+          />
+        </MatchContext.Provider>
       ) : (
         <main id="content" tabIndex={-1} className="mx-auto grid max-w-4xl gap-4 px-4 py-7 sm:px-8">
           <div>
@@ -380,7 +316,6 @@ export default function App() {
               </p>
             </section>
           )}
-          {external && <Broadcast fixture={external} />}
           {directory?.checkedAt && (
             <small className="text-muted">
               Feed: Sportmonks · Last confirmed {new Date(directory.checkedAt).toLocaleString()} ·

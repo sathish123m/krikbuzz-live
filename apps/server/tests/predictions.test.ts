@@ -158,7 +158,7 @@ describe('predictions', () => {
       { innings: 1, over: 0, bucket: '0-5', cycle: 1 },
       { innings: 1, over: 0, bucket: '7-10' },
       { innings: 0, over: 0, bucket: '0-5' },
-      { innings: 3, over: 0, bucket: '0-5' },
+      { innings: 5, over: 0, bucket: '0-5' },
       { innings: 1, over: -1, bucket: '0-5' },
       { innings: 1, over: '0', bucket: '0-5' },
       { innings: 1, over: 1.5, bucket: '0-5' },

@@ -99,14 +99,17 @@ export function PredictionPanel({
   refresh: () => void;
   refreshMatch: () => void;
 }) {
-  const { currentInnings, oversPerInnings, status } = snapshot.match;
-  const over = balls.reduce(
-    (next, b) =>
-      b.innings === currentInnings && b.cycle === snapshot.cycle
-        ? Math.max(next, b.over + 1)
-        : next,
-    0,
-  );
+  const { currentInnings, oversPerInnings, status, source } = snapshot.match;
+  const over =
+    source === 'provider'
+      ? Math.floor(snapshot.score.legalBalls / 6) + (snapshot.score.legalBalls % 6 ? 1 : 0)
+      : balls.reduce(
+          (next, b) =>
+            b.innings === currentInnings && b.cycle === snapshot.cycle
+              ? Math.max(next, b.over + 1)
+              : next,
+          0,
+        );
   const windowId = `${snapshot.cycle}:${currentInnings}:${over}`;
   const [selection, setSelection] = useState<{ windowId: string; bucket: Bucket }>();
   const selected = selection?.windowId === windowId ? selection.bucket : undefined;

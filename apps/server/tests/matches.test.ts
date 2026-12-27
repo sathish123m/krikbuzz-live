@@ -24,6 +24,9 @@ const demoMatch = {
   oversPerInnings: 10,
   status: 'live',
   currentInnings: 1,
+  source: 'club',
+  competition: '',
+  statusLabel: '',
 };
 
 function createTestApp() {
@@ -90,11 +93,14 @@ describe('matches', () => {
     });
     expect(Object.keys(response.body.match).sort()).toEqual([
       'awayTeam',
+      'competition',
       'currentInnings',
       'homeTeam',
       'id',
       'oversPerInnings',
+      'source',
       'status',
+      'statusLabel',
       'title',
       'venue',
     ]);

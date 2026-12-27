@@ -17,6 +17,9 @@ export interface Match {
   oversPerInnings: number;
   status: 'upcoming' | 'live' | 'completed';
   currentInnings: number;
+  source: 'club' | 'provider';
+  competition: string;
+  statusLabel: string;
 }
 export interface Score {
   innings: number;

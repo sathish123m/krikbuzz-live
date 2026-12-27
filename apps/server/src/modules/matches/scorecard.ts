@@ -9,6 +9,9 @@ export interface MatchSummary {
   oversPerInnings: number;
   status: MatchStatus;
   currentInnings: number;
+  source: 'club' | 'provider';
+  competition: string;
+  statusLabel: string;
 }
 
 export interface ScorecardBall {

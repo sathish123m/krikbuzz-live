@@ -10,6 +10,18 @@ export type AiCompletionResult =
       provenance: AiProvenance;
     };
 
+export interface AiStatus {
+  configured: boolean;
+  provider: 'openai-compatible';
+  model: string | null;
+  baseUrlHost: string | null;
+  lastAttemptAt: string | null;
+  lastSuccessAt: string | null;
+  lastOutcome: 'success' | 'timeout' | 'provider_error' | 'not_configured' | null;
+  lastHttpStatus: number | null;
+  lastErrorCode: string | null;
+}
+
 export interface AiCompletionRequest {
   system: string;
   user: string;
@@ -21,6 +33,7 @@ export interface AiProvider {
   complete(request: AiCompletionRequest): Promise<AiCompletionResult>;
   provenance(): AiProvenance;
   isConfigured(): boolean;
+  status?(): AiStatus;
 }
 
 export interface CreateAiProviderOptions {
@@ -71,14 +84,80 @@ function extractCompletionText(payload: unknown): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+function safeErrorCode(payload: unknown): string | null {
+  if (typeof payload !== 'object' || payload === null || !('error' in payload)) {
+    return null;
+  }
+
+  const error = (payload as { error?: unknown }).error;
+  if (typeof error === 'string') {
+    return /^[A-Za-z0-9._-]{1,64}$/.test(error) ? error : null;
+  }
+  if (typeof error !== 'object' || error === null) {
+    return null;
+  }
+
+  for (const key of ['code', 'status', 'type'] as const) {
+    if (key in error) {
+      const value = (error as Record<string, unknown>)[key];
+      if (typeof value === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(value)) {
+        return value;
+      }
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        return String(value);
+      }
+    }
+  }
+  return null;
+}
+
 export function createAiProvider(options: CreateAiProviderOptions): AiProvider {
   const apiKey = options.apiKey?.trim();
   const configured = typeof apiKey === 'string' && apiKey.length > 0;
   const baseUrl = options.baseUrl.replace(/\/+$/, '');
   const fetchImpl = options.fetchImpl ?? fetch;
+  let baseUrlHost: string | null = null;
+  try {
+    baseUrlHost = new URL(options.baseUrl).host;
+  } catch {
+    baseUrlHost = null;
+  }
+  const isGemini = baseUrlHost === 'generativelanguage.googleapis.com';
+  const geminiEffort = isGemini
+    ? /helium/i.test(options.model)
+      ? 'minimal'
+      : /gemini-2\.5/i.test(options.model)
+        ? 'none'
+        : /gemini-[34]/i.test(options.model)
+          ? 'low'
+          : undefined
+    : undefined;
+
+  const status: AiStatus = {
+    configured,
+    provider: 'openai-compatible',
+    model: options.model,
+    baseUrlHost,
+    lastAttemptAt: null,
+    lastSuccessAt: null,
+    lastOutcome: null,
+    lastHttpStatus: null,
+    lastErrorCode: null,
+  };
 
   function aiProvenance(): AiProvenance {
     return { source: 'ai', provider: 'openai-compatible', model: options.model };
+  }
+
+  function recordFailure(
+    outcome: 'timeout' | 'provider_error' | 'not_configured',
+    httpStatus: number | null = null,
+    errorCode: string | null = null,
+  ): void {
+    status.lastAttemptAt = new Date().toISOString();
+    status.lastOutcome = outcome;
+    status.lastHttpStatus = httpStatus;
+    status.lastErrorCode = errorCode;
   }
 
   return {
@@ -90,8 +169,13 @@ export function createAiProvider(options: CreateAiProviderOptions): AiProvider {
       return configured ? aiProvenance() : fallbackProvenance();
     },
 
+    status(): AiStatus {
+      return { ...status };
+    },
+
     async complete(request: AiCompletionRequest): Promise<AiCompletionResult> {
       if (!configured || apiKey === undefined) {
+        recordFailure('not_configured');
         return {
           ok: false,
           reason: 'not_configured',
@@ -110,17 +194,26 @@ export function createAiProvider(options: CreateAiProviderOptions): AiProvider {
         }, options.timeoutMs);
       });
 
-      const timeoutResult = (): AiCompletionResult => ({
-        ok: false,
-        reason: 'timeout',
-        provenance: fallbackProvenance(),
-      });
+      const timeoutResult = (): AiCompletionResult => {
+        recordFailure('timeout');
+        return {
+          ok: false,
+          reason: 'timeout',
+          provenance: fallbackProvenance(),
+        };
+      };
 
-      const providerErrorResult = (): AiCompletionResult => ({
-        ok: false,
-        reason: 'provider_error',
-        provenance: fallbackProvenance(),
-      });
+      const providerErrorResult = (
+        httpStatus: number | null = null,
+        errorCode: string | null = null,
+      ): AiCompletionResult => {
+        recordFailure('provider_error', httpStatus, errorCode);
+        return {
+          ok: false,
+          reason: 'provider_error',
+          provenance: fallbackProvenance(),
+        };
+      };
 
       try {
         const response = await Promise.race([
@@ -136,8 +229,11 @@ export function createAiProvider(options: CreateAiProviderOptions): AiProvider {
                 { role: 'system', content: request.system },
                 { role: 'user', content: request.user },
               ],
-              max_tokens: request.maxTokens ?? 200,
+              max_tokens: isGemini
+                ? Math.max(request.maxTokens ?? 200, 1024)
+                : (request.maxTokens ?? 200),
               temperature: request.temperature ?? 0.2,
+              ...(geminiEffort ? { reasoning_effort: geminiEffort } : {}),
             }),
             signal: controller.signal,
           }),
@@ -149,7 +245,17 @@ export function createAiProvider(options: CreateAiProviderOptions): AiProvider {
         }
 
         if (!response.ok) {
-          return providerErrorResult();
+          let errorCode: string | null = null;
+          try {
+            const failurePayload: unknown = await Promise.race([response.json(), timeoutPromise]);
+            errorCode = safeErrorCode(failurePayload);
+          } catch {
+            errorCode = null;
+          }
+          if (timedOut || controller.signal.aborted) {
+            return timeoutResult();
+          }
+          return providerErrorResult(response.status, errorCode);
         }
 
         const payload: unknown = await Promise.race([response.json(), timeoutPromise]);
@@ -160,8 +266,14 @@ export function createAiProvider(options: CreateAiProviderOptions): AiProvider {
 
         const text = extractCompletionText(payload);
         if (text === undefined) {
-          return providerErrorResult();
+          return providerErrorResult(response.status, 'invalid_response');
         }
+
+        status.lastAttemptAt = new Date().toISOString();
+        status.lastSuccessAt = status.lastAttemptAt;
+        status.lastOutcome = 'success';
+        status.lastHttpStatus = response.status;
+        status.lastErrorCode = null;
 
         return {
           ok: true,

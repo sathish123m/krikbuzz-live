@@ -14,7 +14,7 @@ function strictIntegerQuery(min: number, max: number) {
 const optionalCycleQuery = strictIntegerQuery(1, POSTGRES_INT_MAX).optional();
 
 export const createPredictionBodySchema = z.strictObject({
-  innings: z.number().int().min(1).max(2),
+  innings: z.number().int().min(1).max(4),
   over: z.number().int().min(0).max(POSTGRES_INT_MAX),
   bucket: z.enum(PREDICTION_BUCKETS),
 });

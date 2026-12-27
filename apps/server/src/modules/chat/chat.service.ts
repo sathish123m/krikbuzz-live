@@ -1,5 +1,5 @@
 import { desc, eq } from 'drizzle-orm';
-import { createAiProvider } from '../../ai/ai.provider.js';
+import { createAiProvider, type AiProvider } from '../../ai/ai.provider.js';
 import { db, type Database } from '../../db/client.js';
 import { chatMessages, matches, users } from '../../db/schema.js';
 import { env } from '../../env.js';
@@ -51,6 +51,7 @@ export interface ChatService {
 }
 
 export interface ChatServiceOptions {
+  aiProvider?: AiProvider;
   database?: Database;
   moderationService?: ModerationService;
   rateLimiter?: SlidingWindowRateLimiter;
@@ -65,12 +66,13 @@ export function createChatService(options: ChatServiceOptions = {}): ChatService
   const moderationService =
     options.moderationService ??
     createModerationService(
-      createAiProvider({
-        apiKey: env.AI_API_KEY,
-        baseUrl: env.AI_BASE_URL,
-        model: env.AI_MODEL,
-        timeoutMs: env.AI_TIMEOUT_MS,
-      }),
+      options.aiProvider ??
+        createAiProvider({
+          apiKey: env.AI_API_KEY,
+          baseUrl: env.AI_BASE_URL,
+          model: env.AI_MODEL,
+          timeoutMs: env.AI_TIMEOUT_MS,
+        }),
     );
   const rateLimiter =
     options.rateLimiter ??

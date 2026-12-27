@@ -2,8 +2,9 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { eq } from 'drizzle-orm';
 import request from 'supertest';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
+import { createAiProvider } from '../src/ai/ai.provider.js';
 import { createApp } from '../src/app.js';
 import { closeDatabase, db } from '../src/db/client.js';
 import { matches, users } from '../src/db/schema.js';
@@ -81,6 +82,23 @@ function fakeFeed(): LiveFeed {
           ],
         },
       ],
+      ai: {
+        configured: false,
+        provider: 'openai-compatible',
+        model: null,
+        baseUrlHost: null,
+        lastAttemptAt: null,
+        lastSuccessAt: null,
+        lastOutcome: null,
+        lastHttpStatus: null,
+        lastErrorCode: null,
+        commentary: {
+          lastAttemptAt: null,
+          lastSuccessAt: null,
+          lastOutcome: null,
+          lastRejectionReason: null,
+        },
+      },
     }),
     refresh: async () => {},
     start: () => {},
@@ -132,6 +150,23 @@ describe('live match centre', () => {
       checkedAt: null,
       fixtures: [],
       local: [{ id: 'club-live', title: 'Live club' }],
+      ai: {
+        configured: false,
+        provider: 'openai-compatible',
+        model: null,
+        baseUrlHost: null,
+        lastAttemptAt: null,
+        lastSuccessAt: null,
+        lastOutcome: null,
+        lastHttpStatus: null,
+        lastErrorCode: null,
+        commentary: {
+          lastAttemptAt: null,
+          lastSuccessAt: null,
+          lastOutcome: null,
+          lastRejectionReason: null,
+        },
+      },
     });
 
     const wired = await request(createTestApp({ liveFeed: fakeFeed() }))
@@ -141,6 +176,33 @@ describe('live match centre', () => {
       ...fakeFeed().snapshot(),
       local: [{ id: 'club-live', title: 'Live club' }],
     });
+  });
+
+  it('exposes sanitized AI diagnostics on the live directory without a feed', async () => {
+    const fetchImpl = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ choices: [{ message: { content: 'Grounded.' } }] }), {
+          status: 200,
+        }),
+    );
+    const aiProvider = createAiProvider({
+      apiKey: 'secret-test-key',
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      model: 'gemini-helium',
+      timeoutMs: 1000,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    const response = await request(createTestApp({ aiProvider })).get('/api/live').expect(200);
+
+    expect(response.body.ai).toMatchObject({
+      configured: true,
+      provider: 'openai-compatible',
+      model: 'gemini-helium',
+      baseUrlHost: 'generativelanguage.googleapis.com',
+      lastOutcome: null,
+      lastErrorCode: null,
+    });
+    expect(JSON.stringify(response.body)).not.toContain('secret-test-key');
   });
 
   it('creates club matches only for authenticated admins with valid details', async () => {

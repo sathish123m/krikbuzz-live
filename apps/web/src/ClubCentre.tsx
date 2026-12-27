@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import type { LiveFixture } from '@krikbuzz/shared';
 import { AdminOps } from './components/AdminOps';
 import { FanZone } from './components/FanZone';
 import { useSession } from './auth/useSession';
@@ -14,14 +15,20 @@ export function ClubCentre({
   auth,
   signin,
   onMatchFinished,
+  providerFixture,
 }: {
   auth: ReturnType<typeof useSession>;
   signin: () => void;
   onMatchFinished?: () => void;
+  providerFixture?: LiveFixture;
 }) {
   const [tab, setTab] = useState(currentTab);
   const live = useMatchRealtime();
   const { snapshot, card, entries, balls } = live;
+  const isProvider = providerFixture !== undefined || snapshot?.match.source === 'provider';
+  const competition = snapshot?.match.competition || providerFixture?.competition || 'Match centre';
+  const statusLabel =
+    providerFixture?.status || snapshot?.match.statusLabel || snapshot?.match.status || 'live';
 
   useEffect(() => {
     const change = () => {
@@ -40,7 +47,7 @@ export function ClubCentre({
   return (
     <>
       <div className="mx-auto hidden max-w-6xl px-4 pt-4 sm:px-8 lg:block">
-        <Nav tab={tab} admin={auth.session?.user.role === 'admin'} />
+        <Nav tab={tab} admin={!isProvider && auth.session?.user.role === 'admin'} />
       </div>
       <main
         id="content"
@@ -49,11 +56,11 @@ export function ClubCentre({
       >
         <div className="mb-6">
           <p className={`${eyebrow} flex items-center gap-2`}>
-            <span className="h-0.5 w-6 bg-gold" /> Cricket / Match centre
+            <span className="h-0.5 w-6 bg-gold" /> Cricket / {competition}
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-3">
             <h1 className="text-3xl font-black tracking-tight sm:text-5xl">
-              {snapshot?.match.title ?? 'Match centre'}
+              {snapshot?.match.title ?? providerFixture?.title ?? 'Match centre'}
             </h1>
             <span
               role="status"
@@ -71,10 +78,20 @@ export function ClubCentre({
               {live.connection}
             </span>
           </div>
+          {isProvider && (
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+              <span className="rounded-full border border-gold/50 px-2.5 py-1 font-bold uppercase tracking-wider text-gold">
+                {statusLabel}
+              </span>
+              <span className="rounded-full border border-line px-2.5 py-1 text-muted">
+                Official live score feed · read-only
+              </span>
+            </div>
+          )}
           {snapshot && (
             <p className="mt-2 text-sm text-muted">
-              {snapshot.match.venue} <span aria-hidden="true"> / </span>{' '}
-              {snapshot.match.oversPerInnings} overs per innings
+              {snapshot.match.venue || providerFixture?.venue || 'Venue to be confirmed'}{' '}
+              <span aria-hidden="true"> / </span> {snapshot.match.oversPerInnings} overs per innings
             </p>
           )}
         </div>
@@ -131,7 +148,15 @@ export function ClubCentre({
                 />
               )}
               {tab === 'admin' &&
-                (auth.session?.user.role === 'admin' ? (
+                (isProvider ? (
+                  <section className={panel}>
+                    <h2 className="text-xl font-bold">Official live match</h2>
+                    <p className="my-3 text-muted">
+                      Score and deliveries for this fixture come from the live score feed. Local
+                      ball entry and manual finish are disabled for provider matches.
+                    </p>
+                  </section>
+                ) : auth.session?.user.role === 'admin' ? (
                   <AdminOps
                     key={auth.session.user.id}
                     session={auth.session}
@@ -166,7 +191,7 @@ export function ClubCentre({
           />
         </div>
       </main>
-      <Nav mobile tab={tab} admin={auth.session?.user.role === 'admin'} />
+      <Nav mobile tab={tab} admin={!isProvider && auth.session?.user.role === 'admin'} />
     </>
   );
 }

@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, gt, sql } from 'drizzle-orm';
 import { db, type Database } from '../../db/client.js';
-import { balls, matches } from '../../db/schema.js';
+import { balls, matches, type OfficialScoreSnapshot } from '../../db/schema.js';
 import { isHiddenFixtureId } from '../../legacy-fixtures.js';
 import type { BallsListQuery, IngestBallInput, MatchReadQuery } from './matches.schema.js';
 import {
@@ -11,9 +11,10 @@ import {
   type InningsScorecard,
   type MatchSummary,
 } from './scorecard.js';
+import { mergeOfficialScorecard, officialCurrentScore } from './official-score.js';
 
 export type MatchesErrorCode =
-  'MATCH_NOT_FOUND' | 'INVALID_BODY' | 'MATCH_COMPLETED' | 'MATCH_CHANGED';
+  'MATCH_NOT_FOUND' | 'INVALID_BODY' | 'MATCH_COMPLETED' | 'MATCH_CHANGED' | 'PROVIDER_MATCH';
 
 export class MatchesServiceError extends Error {
   readonly status: number;
@@ -36,7 +37,29 @@ const matchSelection = {
   oversPerInnings: matches.oversPerInnings,
   status: matches.status,
   currentInnings: matches.currentInnings,
+  source: matches.source,
+  competition: matches.competition,
+  statusLabel: matches.statusLabel,
+  officialScore: matches.officialScore,
 } as const;
+
+type MatchRecord = MatchSummary & { officialScore: OfficialScoreSnapshot | null };
+
+function toMatchSummary(record: MatchRecord): MatchSummary {
+  return {
+    id: record.id,
+    title: record.title,
+    venue: record.venue,
+    homeTeam: record.homeTeam,
+    awayTeam: record.awayTeam,
+    oversPerInnings: record.oversPerInnings,
+    status: record.status,
+    currentInnings: record.currentInnings,
+    source: record.source,
+    competition: record.competition,
+    statusLabel: record.statusLabel,
+  };
+}
 
 export const ballSelection = {
   seq: balls.seq,
@@ -142,7 +165,7 @@ export interface MatchesService {
 }
 
 export function createMatchesService(database: Database = db): MatchesService {
-  async function getMatchOrThrow(matchId: string): Promise<MatchSummary> {
+  async function getMatchRecordOrThrow(matchId: string): Promise<MatchRecord> {
     if (isHiddenFixtureId(matchId)) {
       throw new MatchesServiceError(404, 'MATCH_NOT_FOUND', 'Match not found');
     }
@@ -187,8 +210,16 @@ export function createMatchesService(database: Database = db): MatchesService {
 
   return {
     async getMatch(matchId: string, query: MatchReadQuery): Promise<MatchReadResponse> {
-      const match = await getMatchOrThrow(matchId);
+      const record = await getMatchRecordOrThrow(matchId);
+      const match = toMatchSummary(record);
       const cycle = await resolveCycle(matchId, query.cycle);
+      const official =
+        record.source === 'provider'
+          ? officialCurrentScore(record.officialScore, record.currentInnings)
+          : null;
+      if (official) {
+        return { match, cycle, score: official };
+      }
       const [totals] = await database
         .select({
           runs: sql<number>`coalesce(sum(${balls.runsOffBat} + ${balls.extraRuns}), 0)::int`,
@@ -217,16 +248,21 @@ export function createMatchesService(database: Database = db): MatchesService {
     },
 
     async getScorecard(matchId: string, query: MatchReadQuery): Promise<ScorecardReadResponse> {
-      const match = await getMatchOrThrow(matchId);
+      const record = await getMatchRecordOrThrow(matchId);
+      const match = toMatchSummary(record);
       const cycle = await resolveCycle(matchId, query.cycle);
       const cycleBalls = await selectCycleBalls(matchId, cycle);
-      const { innings } = buildCycleScorecard(match, cycleBalls);
+      const computed = buildCycleScorecard(match, cycleBalls).innings;
+      const innings =
+        record.source === 'provider'
+          ? mergeOfficialScorecard(record.officialScore, computed)
+          : computed;
 
       return { match, cycle, innings };
     },
 
     async listBalls(matchId: string, query: BallsListQuery): Promise<BallDto[]> {
-      await getMatchOrThrow(matchId);
+      await getMatchRecordOrThrow(matchId);
 
       const conditions = [eq(balls.matchId, matchId)];
 
@@ -264,6 +300,7 @@ export function createMatchesService(database: Database = db): MatchesService {
             id: matches.id,
             oversPerInnings: matches.oversPerInnings,
             status: matches.status,
+            source: matches.source,
           })
           .from(matches)
           .where(eq(matches.id, matchId))
@@ -271,6 +308,14 @@ export function createMatchesService(database: Database = db): MatchesService {
 
         if (!lockedMatch) {
           throw new MatchesServiceError(404, 'MATCH_NOT_FOUND', 'Match not found');
+        }
+
+        if (lockedMatch.source === 'provider') {
+          throw new MatchesServiceError(
+            409,
+            'PROVIDER_MATCH',
+            'Provider matches are read-only in club scoring',
+          );
         }
 
         if (lockedMatch.status === 'completed') {
@@ -341,6 +386,26 @@ export function createMatchesService(database: Database = db): MatchesService {
       if (isHiddenFixtureId(matchId)) {
         throw new MatchesServiceError(404, 'MATCH_NOT_FOUND', 'Match not found');
       }
+      const [existing] = await database
+        .select({ id: matches.id, status: matches.status, source: matches.source })
+        .from(matches)
+        .where(eq(matches.id, matchId))
+        .limit(1);
+
+      if (!existing) {
+        throw new MatchesServiceError(404, 'MATCH_NOT_FOUND', 'Match not found');
+      }
+      if (existing.source === 'provider') {
+        throw new MatchesServiceError(
+          409,
+          'PROVIDER_MATCH',
+          'Provider matches are completed by the live score feed',
+        );
+      }
+      if (existing.status === 'completed') {
+        throw new MatchesServiceError(409, 'MATCH_COMPLETED', 'Match is already completed');
+      }
+
       const [updated] = await database
         .update(matches)
         .set({ status: 'completed' })
@@ -349,16 +414,6 @@ export function createMatchesService(database: Database = db): MatchesService {
 
       if (updated) {
         return { id: updated.id, status: 'completed' };
-      }
-
-      const [existing] = await database
-        .select({ id: matches.id, status: matches.status })
-        .from(matches)
-        .where(eq(matches.id, matchId))
-        .limit(1);
-
-      if (!existing) {
-        throw new MatchesServiceError(404, 'MATCH_NOT_FOUND', 'Match not found');
       }
       throw new MatchesServiceError(409, 'MATCH_COMPLETED', 'Match is already completed');
     },

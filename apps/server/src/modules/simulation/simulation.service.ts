@@ -38,6 +38,9 @@ const matchSelection = {
   oversPerInnings: matches.oversPerInnings,
   status: matches.status,
   currentInnings: matches.currentInnings,
+  source: matches.source,
+  competition: matches.competition,
+  statusLabel: matches.statusLabel,
 } as const;
 
 export interface SimulateMatchResult {

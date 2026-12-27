@@ -37,7 +37,7 @@ export function CommentaryFeed({
               </div>
               <div className="min-w-0">
                 <p className="mb-2 leading-relaxed">{line.text}</p>
-                <Source value={line.provenance} />
+                <Source value={line.provenance} kind="commentary" />
               </div>
             </li>
           ))}

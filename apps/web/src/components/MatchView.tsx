@@ -82,7 +82,7 @@ function ScoreHero({ snapshot, card }: { snapshot: Snapshot; card?: Card }) {
     </section>
   );
 }
-function RecentBalls({ balls }: { balls: Ball[] }) {
+function RecentBalls({ balls, provider }: { balls: Ball[]; provider: boolean }) {
   return (
     <section className={panel}>
       <p className={eyebrow}>Delivery tracker</p>
@@ -116,7 +116,9 @@ function RecentBalls({ balls }: { balls: Ball[] }) {
         </ol>
       ) : (
         <p className="mt-4 text-sm text-muted">
-          No deliveries yet. The first ball starts the tracker.
+          {provider
+            ? 'Ball-by-ball deliveries are not available from the provider feed for this match.'
+            : 'No deliveries yet. The first ball starts the tracker.'}
         </p>
       )}
     </section>
@@ -139,7 +141,7 @@ export function MatchView({
     <div className="grid items-start gap-4 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
       <div className="grid gap-4">
         <ScoreHero snapshot={snapshot} card={card} />
-        <RecentBalls balls={balls} />
+        <RecentBalls balls={balls} provider={snapshot.match.source === 'provider'} />
       </div>
       <div className="grid gap-4">
         <CommentaryFeed entries={entries} preview />

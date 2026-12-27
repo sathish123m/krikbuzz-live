@@ -1,14 +1,40 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { createApp } from './app.js';
-import { closeDatabase } from './db/client.js';
-import { env } from './env.js';
-import { createLiveFeed } from './modules/live/live-feed.js';
 import { createAiProvider } from './ai/ai.provider.js';
+import { closeDatabase, db } from './db/client.js';
+import { env } from './env.js';
+import { createCommentaryService } from './modules/analysis/commentary.service.js';
+import { createLiveFeed } from './modules/live/live-feed.js';
+import { createProviderSync } from './modules/live/provider-sync.js';
+import { createSettlementService } from './modules/predictions/settlement.service.js';
 import { attachRealtimeGateway } from './realtime/gateway.js';
 import { createRealtimeHub } from './realtime/hub.js';
 import { createPostgresHub } from './realtime/postgres-hub.js';
+
+const migrationsFolder = fileURLToPath(new URL('../drizzle', import.meta.url));
+
+try {
+  await migrate(db, { migrationsFolder });
+} catch (error) {
+  console.error(
+    JSON.stringify({
+      level: 'error',
+      event: 'migration_failed',
+      errorName: error instanceof Error ? error.name : 'unknown',
+    }),
+  );
+  process.exit(1);
+}
+
+const aiProvider = createAiProvider({
+  apiKey: env.AI_API_KEY,
+  baseUrl: env.AI_BASE_URL,
+  model: env.AI_MODEL,
+  timeoutMs: env.AI_TIMEOUT_MS,
+});
 
 const webDistDir = fileURLToPath(new URL('../../web/dist', import.meta.url));
 const hasWebBuild = existsSync(path.join(webDistDir, 'index.html'));
@@ -17,18 +43,24 @@ const realtimeHub = env.REALTIME_DATABASE_URL
       shutdown('realtime_disconnected'),
     )
   : createRealtimeHub();
+const commentaryService = createCommentaryService({ realtimeHub, aiProvider });
+const settlementService = createSettlementService();
+const providerSync = env.SPORTMONKS_API_TOKEN
+  ? createProviderSync({
+      token: env.SPORTMONKS_API_TOKEN,
+      realtimeHub,
+      commentaryService,
+      settlementService,
+    })
+  : undefined;
 
-const liveFeed = createLiveFeed(
-  env.SPORTMONKS_API_TOKEN,
-  createAiProvider({
-    apiKey: env.AI_API_KEY,
-    baseUrl: env.AI_BASE_URL,
-    model: env.AI_MODEL,
-    timeoutMs: env.AI_TIMEOUT_MS,
-  }),
-);
+const liveFeed = createLiveFeed(env.SPORTMONKS_API_TOKEN, aiProvider, fetch, {
+  sync: providerSync,
+});
 liveFeed.start();
 const app = createApp({
+  aiProvider,
+  commentaryService,
   liveFeed,
   webDistDir: hasWebBuild ? webDistDir : undefined,
   realtimeHub,

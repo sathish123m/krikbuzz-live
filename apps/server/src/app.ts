@@ -4,6 +4,7 @@ import path from 'node:path';
 import cors from 'cors';
 import express, { type NextFunction, type Request, type Response, type Router } from 'express';
 import type { ErrorEnvelope, HealthResponse, ReadinessResponse } from '@krikbuzz/shared';
+import type { AiProvider } from './ai/ai.provider.js';
 import { checkDatabase } from './db/client.js';
 import { env } from './env.js';
 import { createAnalysisRouter } from './modules/analysis/analysis.routes.js';
@@ -21,6 +22,7 @@ import { createLiveRouter } from './modules/live/live.routes.js';
 import { isHiddenFixtureId } from './legacy-fixtures.js';
 
 export interface CreateAppOptions {
+  aiProvider?: AiProvider;
   liveFeed?: LiveFeed;
   readinessProbe?: () => Promise<boolean>;
   corsOrigin?: string;
@@ -75,7 +77,9 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
   const webDistDir = options.webDistDir ? path.resolve(options.webDistDir) : undefined;
   const webIndexPath = webDistDir ? path.join(webDistDir, 'index.html') : undefined;
   const realtimeHub = options.realtimeHub ?? createRealtimeHub();
-  const commentaryService = options.commentaryService ?? createCommentaryService({ realtimeHub });
+  const commentaryService =
+    options.commentaryService ??
+    createCommentaryService({ realtimeHub, aiProvider: options.aiProvider });
 
   app.disable('x-powered-by');
 
@@ -130,7 +134,11 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
   });
 
   app.use('/api/auth', options.authRouter ?? createAuthRouter());
-  app.use('/api/live', options.liveRouter ?? createLiveRouter({ liveFeed: options.liveFeed }));
+  app.use(
+    '/api/live',
+    options.liveRouter ??
+      createLiveRouter({ aiProvider: options.aiProvider, liveFeed: options.liveFeed }),
+  );
   app.use('/api/matches', (req, res, next) => {
     const rawSegment = req.path.split('/')[1] ?? '';
     let matchId = rawSegment;
@@ -146,8 +154,15 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
     next();
   });
   app.use('/api/matches', options.predictionsRouter ?? createPredictionsRouter());
-  app.use('/api/matches', options.chatRouter ?? createChatRouter({ realtimeHub }));
-  app.use('/api/matches', options.analysisRouter ?? createAnalysisRouter({ commentaryService }));
+  app.use(
+    '/api/matches',
+    options.chatRouter ?? createChatRouter({ realtimeHub, aiProvider: options.aiProvider }),
+  );
+  app.use(
+    '/api/matches',
+    options.analysisRouter ??
+      createAnalysisRouter({ commentaryService, aiProvider: options.aiProvider }),
+  );
   app.use(
     '/api/matches',
     options.matchesRouter ?? createMatchesRouter({ realtimeHub, commentaryService }),

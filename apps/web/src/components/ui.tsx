@@ -7,10 +7,23 @@ export const secondary =
   'inline-flex min-h-11 items-center justify-center rounded-lg border border-line px-4 text-sm font-semibold text-cream hover:bg-raised disabled:opacity-60';
 export const field =
   'mt-1.5 w-full rounded-lg border border-line bg-night px-3 py-3 text-base text-cream';
-export function Source({ value }: { value: Provenance }) {
+export function Source({
+  value,
+  kind = 'answer',
+}: {
+  value: Provenance;
+  kind?: 'answer' | 'commentary';
+}) {
+  const label =
+    value.source === 'ai' ? (kind === 'commentary' ? 'AI commentary' : 'AI answer') : 'Match facts';
   return (
-    <span className="inline-block rounded border border-line px-2 py-0.5 text-xs font-medium text-mint">
-      {value.source === 'ai' ? 'AI' : 'Match facts'}
+    <span
+      className={`inline-block rounded border px-2 py-0.5 text-xs font-medium ${
+        value.source === 'ai' ? 'border-mint/50 text-mint' : 'border-line text-muted'
+      }`}
+      title={value.source === 'ai' && value.model ? `Model: ${value.model}` : undefined}
+    >
+      {label}
     </span>
   );
 }

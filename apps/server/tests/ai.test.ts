@@ -132,6 +132,65 @@ describe('AI provider', () => {
     });
   });
 
+  it('adjusts Gemini-compatible requests and records safe diagnostics', async () => {
+    const fetchImpl = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      expect(body).toMatchObject({
+        model: 'gemini-helium',
+        max_tokens: 1024,
+        reasoning_effort: 'minimal',
+      });
+      return new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), {
+        status: 200,
+      });
+    });
+    const provider = createAiProvider({
+      apiKey: 'test-key',
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      model: 'gemini-helium',
+      timeoutMs: 1000,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+
+    await expect(
+      provider.complete({ system: 's', user: 'u', maxTokens: 90 }),
+    ).resolves.toMatchObject({ ok: true, text: 'ok' });
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe(
+      'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+    );
+    expect(provider.status?.()).toMatchObject({
+      configured: true,
+      model: 'gemini-helium',
+      baseUrlHost: 'generativelanguage.googleapis.com',
+      lastOutcome: 'success',
+      lastHttpStatus: 200,
+      lastErrorCode: null,
+    });
+
+    const failureFetch = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ error: { code: 'invalid_api_key' } }), { status: 401 }),
+    );
+    const failing = createAiProvider({
+      apiKey: 'secret-test-key',
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      model: 'gemini-helium',
+      timeoutMs: 1000,
+      fetchImpl: failureFetch as unknown as typeof fetch,
+    });
+    await expect(failing.complete({ system: 's', user: 'u' })).resolves.toMatchObject({
+      ok: false,
+      reason: 'provider_error',
+    });
+    const failureStatus = failing.status?.();
+    expect(failureStatus).toMatchObject({
+      lastOutcome: 'provider_error',
+      lastHttpStatus: 401,
+      lastErrorCode: 'invalid_api_key',
+    });
+    expect(JSON.stringify(failureStatus)).not.toContain('secret-test-key');
+  });
+
   it('maps non-2xx, invalid JSON, invalid content shapes, and fetch rejection to provider_error', async () => {
     const responses: Array<() => Promise<Response>> = [
       async () => new Response('nope', { status: 500 }),

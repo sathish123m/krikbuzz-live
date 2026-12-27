@@ -7,6 +7,7 @@ import {
   type Response,
 } from 'express';
 import { z } from 'zod';
+import type { AiProvider } from '../../ai/ai.provider.js';
 import type { Database } from '../../db/client.js';
 import { sendError } from '../../http/errors.js';
 import type { RealtimeHub } from '../../realtime/hub.js';
@@ -15,6 +16,7 @@ import { createRequireAuth, getAuthUser } from '../auth/auth.middleware.js';
 import { ChatServiceError, createChatService, type ChatService } from './chat.service.js';
 
 export interface ChatRouterDependencies {
+  aiProvider?: AiProvider;
   database?: Database;
   chatService?: ChatService;
   realtimeHub?: RealtimeHub;
@@ -57,6 +59,7 @@ export function createChatRouter(dependencies: ChatRouterDependencies = {}): Rou
   const chatService =
     dependencies.chatService ??
     createChatService({
+      aiProvider: dependencies.aiProvider,
       database: dependencies.database,
       realtimeHub: dependencies.realtimeHub,
     });

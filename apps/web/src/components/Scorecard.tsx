@@ -56,7 +56,9 @@ export function Scorecard({ match, card }: { match: Match; card?: Card }) {
         <h2 className="text-xl font-bold">Innings scorecard</h2>
         <p className="mt-2 text-muted">
           {card
-            ? 'Batting and bowling figures appear after the first delivery.'
+            ? match.source === 'provider'
+              ? 'Waiting for the official innings score.'
+              : 'Batting and bowling figures appear after the first delivery.'
             : 'Waiting for the scorecard.'}
         </p>
       </section>
@@ -77,6 +79,12 @@ export function Scorecard({ match, card }: { match: Match; card?: Card }) {
               · {i.overs} ov
             </p>
           </div>
+          {match.source === 'provider' && !i.batting.length && !i.bowling.length && (
+            <p className="mt-3 text-sm text-muted">
+              Innings total from the official provider score. Ball-by-ball batting and bowling
+              figures are not available for this innings.
+            </p>
+          )}
           <Table
             title="Batting"
             columns={['Batter', 'R', 'B', '4s', '6s', 'SR', 'Status']}

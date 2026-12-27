@@ -25,6 +25,10 @@ export async function checkDatabase(): Promise<boolean> {
   try {
     // An unmigrated deployment must not report ready and then fail protected writes.
     await pool.query('SELECT bucket, expires_at FROM rate_limit_attempts LIMIT 0');
+    await pool.query(
+      'SELECT source, competition, status_label, official_score FROM matches LIMIT 0',
+    );
+    await pool.query('SELECT provider_ball_id FROM balls LIMIT 0');
     return true;
   } catch {
     return false;

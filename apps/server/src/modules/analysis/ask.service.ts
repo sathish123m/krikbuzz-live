@@ -64,6 +64,9 @@ function answerTopScorer(factSheet: MatchFactSheet): string {
   const battingLines = currentInnings?.batting ?? [];
 
   if (battingLines.length === 0) {
+    if (factSheet.match.source === 'provider') {
+      return `Batting figures are not available from the provider feed. ${currentScoreSentence(factSheet)}`;
+    }
     return `${battingTeam} have no batting record yet in innings ${factSheet.score.innings}.`;
   }
 

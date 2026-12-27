@@ -1,0 +1,1 @@
+ALTER TABLE "matches" ADD COLUMN "official_score" jsonb;

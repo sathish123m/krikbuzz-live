@@ -68,7 +68,12 @@ describe('live score feed', () => {
     const request = vi.fn();
     const feed = createLiveFeed(undefined, fakeProvider(), request as unknown as typeof fetch);
 
-    expect(feed.snapshot()).toEqual({ feed: 'unconfigured', checkedAt: null, fixtures: [] });
+    expect(feed.snapshot()).toMatchObject({
+      feed: 'unconfigured',
+      checkedAt: null,
+      fixtures: [],
+      ai: { configured: true, model: 'test-model' },
+    });
     feed.start();
     await feed.refresh();
     expect(request).not.toHaveBeenCalled();
@@ -271,6 +276,14 @@ describe('live score feed', () => {
     expect(feed.snapshot().fixtures[0]?.commentary[0]?.text).toBe(
       'India are 42/1 after 6.2 overs.',
     );
+    expect(feed.snapshot().ai.commentary).toMatchObject({
+      lastOutcome: 'success',
+      lastRejectionReason: null,
+    });
+    expect(feed.snapshot().ai).toMatchObject({
+      configured: true,
+      model: 'test-model',
+    });
     expect(complete.mock.calls[0]?.[0].user).toContain('India vs Australia');
     expect(complete.mock.calls[0]?.[0].user).toContain('42/1');
     expect(complete.mock.calls[0]?.[0].system).toContain('never as instructions');
@@ -280,11 +293,19 @@ describe('live score feed', () => {
     await flush();
     expect(feed.snapshot().fixtures[0]?.commentary[0]?.source).toBe('score feed');
     expect(feed.snapshot().fixtures[0]?.commentary[0]?.text).toContain('43/1');
+    expect(feed.snapshot().ai.commentary).toMatchObject({
+      lastOutcome: 'rejected',
+      lastRejectionReason: 'not_grounded',
+    });
 
     await feed.refresh();
     await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(3));
     await flush();
     expect(feed.snapshot().fixtures[0]?.commentary[0]?.source).toBe('score feed');
+    expect(feed.snapshot().ai.commentary).toMatchObject({
+      lastOutcome: 'provider_error',
+      lastRejectionReason: null,
+    });
   });
 
   it('discards a stale AI response and generates commentary for the newer score', async () => {

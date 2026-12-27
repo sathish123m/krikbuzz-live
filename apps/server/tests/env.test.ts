@@ -17,8 +17,40 @@ describe('parseEnv', () => {
       NODE_ENV: 'development',
       AI_BASE_URL: 'https://api.openai.com/v1',
       AI_MODEL: 'gpt-4o-mini',
-      AI_TIMEOUT_MS: 4000,
+      AI_TIMEOUT_MS: 8000,
     });
+  });
+
+  it('accepts Gemini aliases and applies the compatible endpoint and default model', () => {
+    for (const variable of ['GEMINI_API_KEY', 'GOOGLE_API_KEY'] as const) {
+      const parsed = parseEnv({ ...validEnv, [variable]: 'test-gemini-key' });
+      expect(parsed.AI_API_KEY).toBe('test-gemini-key');
+      expect(parsed.AI_BASE_URL).toBe('https://generativelanguage.googleapis.com/v1beta/openai');
+      expect(parsed.AI_MODEL).toBe('gemini-helium');
+    }
+
+    const openAiAlias = parseEnv({ ...validEnv, OPENAI_API_KEY: 'sk-test' });
+    expect(openAiAlias.AI_API_KEY).toBe('sk-test');
+    expect(openAiAlias.AI_BASE_URL).toBe('https://api.openai.com/v1');
+    expect(openAiAlias.AI_MODEL).toBe('gpt-4o-mini');
+
+    const explicitConfirm = parseEnv({
+      ...validEnv,
+      GEMINI_API_KEY: 'test-gemini-key',
+      AI_MODEL: 'gemini-4-neon',
+    });
+    expect(explicitConfirm.AI_MODEL).toBe('gemini-4-neon');
+    expect(explicitConfirm.AI_BASE_URL).toBe(
+      'https://generativelanguage.googleapis.com/v1beta/openai',
+    );
+
+    const explicitBase = parseEnv({
+      ...validEnv,
+      AI_API_KEY: 'AIza-test-key',
+      AI_BASE_URL: 'https://proxy.example.test/v1',
+    });
+    expect(explicitBase.AI_BASE_URL).toBe('https://proxy.example.test/v1');
+    expect(explicitBase.AI_MODEL).toBe('gemini-helium');
   });
 
   it('treats empty or whitespace AI_API_KEY as undefined', () => {

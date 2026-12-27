@@ -1,7 +1,7 @@
 import { useMatchId } from '../api/match-context';
 import { useEffect, useRef, useState } from 'react';
 import { useChatHistory } from './useChatHistory';
-import { api, explain } from '../api/client';
+import { api, ApiError, explain } from '../api/client';
 import type { Ball, Card, Commentary, Frame, Snapshot } from '../api/types';
 
 export type Connection = 'Connected' | 'Reconnecting…' | 'Offline';
@@ -35,7 +35,9 @@ export function useMatchRealtime() {
     let busy = false,
       pending = false,
       fullPending = false,
-      stopped = false;
+      stopped = false,
+      loaded = false;
+    let missingAttempts = 0;
     setLoading(true);
     setProblem('');
     setConnection(navigator.onLine ? 'Reconnecting…' : 'Offline');
@@ -90,7 +92,7 @@ export function useMatchRealtime() {
     }
     // Serialize snapshots; a ready frame promotes a queued score refresh to a full catch-up.
     async function refresh() {
-      if (busy || signal.aborted) return;
+      if (busy || signal.aborted || stopped) return;
       busy = true;
       const full = fullPending;
       pending = fullPending = false;
@@ -103,13 +105,43 @@ export function useMatchRealtime() {
       if (match.status === 'fulfilled') setSnapshot(match.value);
       if (scorecard.status === 'fulfilled') setCard(scorecard.value);
       const failure = [match, scorecard, history].find((result) => result.status === 'rejected');
-      if (failure?.status === 'rejected') setProblem(explain(failure.reason));
-      else if (full) setProblem('');
-      setLoading(false);
+      const notSyncedYet =
+        !loaded &&
+        failure?.status === 'rejected' &&
+        failure.reason instanceof ApiError &&
+        failure.reason.code === 'MATCH_NOT_FOUND';
+      let retryMissing = false;
+      if (notSyncedYet) {
+        missingAttempts += 1;
+        if (missingAttempts > 10) {
+          stopped = true;
+          setProblem('This match is not available.');
+          setLoading(false);
+          setConnection('Offline');
+          socket?.close();
+        } else {
+          // Provider fixtures appear on the live directory before their row is persisted.
+          setProblem('');
+          setLoading(true);
+          setConnection(navigator.onLine ? 'Reconnecting…' : 'Offline');
+          retryMissing = true;
+          if (socket?.readyState === WebSocket.OPEN) socket.close();
+        }
+      } else if (failure?.status === 'rejected') {
+        setProblem(explain(failure.reason));
+        setLoading(false);
+      } else {
+        loaded = true;
+        missingAttempts = 0;
+        if (full) setProblem('');
+        setLoading(false);
+      }
       busy = false;
       if (pending) schedule(fullPending);
+      else if (retryMissing && !stopped) schedule(true, 1500);
     }
     function schedule(full: boolean, delay = 200) {
+      if (stopped) return;
       pending = true;
       fullPending ||= full;
       if (!busy && debounce === undefined)
@@ -142,6 +174,7 @@ export function useMatchRealtime() {
         }
         if (frame.type === 'ready') {
           retries = 0;
+          missingAttempts = 0;
           setConnection('Connected');
           void refreshChat();
           schedule(true, 0);
@@ -160,8 +193,17 @@ export function useMatchRealtime() {
           mergeLine(frame.commentary);
           paintFeeds();
         } else if (frame.type === 'error' && frame.code === 'MATCH_NOT_FOUND') {
-          stopped = true;
-          setConnection('Offline');
+          missingAttempts += 1;
+          if (missingAttempts > 10) {
+            stopped = true;
+            setProblem('This match is not available.');
+            setLoading(false);
+            setConnection('Offline');
+          } else if (!loaded) {
+            setProblem('');
+            setLoading(true);
+            setConnection(navigator.onLine ? 'Reconnecting…' : 'Offline');
+          }
           socket?.close();
         }
       };
