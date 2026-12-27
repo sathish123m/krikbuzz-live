@@ -261,6 +261,43 @@ describe('AI provider', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
+  it('cools down a timed-out Gemini model and uses a fallback model on the next request', async () => {
+    const models: string[] = [];
+    const fetchImpl = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { model: string };
+      models.push(body.model);
+      if (body.model === 'gemini-helium') {
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            const error = new Error('aborted');
+            error.name = 'AbortError';
+            reject(error);
+          });
+        });
+      }
+      return new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), {
+        status: 200,
+      });
+    });
+    const provider = createAiProvider({
+      apiKey: 'test-key',
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      model: 'gemini-helium',
+      timeoutMs: 20,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+
+    await expect(provider.complete({ system: 's', user: 'u' })).resolves.toMatchObject({
+      ok: false,
+      reason: 'timeout',
+    });
+    await expect(provider.complete({ system: 's', user: 'u' })).resolves.toMatchObject({
+      ok: true,
+      provenance: { model: 'gemini-3.1-flash-lite' },
+    });
+    expect(models).toEqual(['gemini-helium', 'gemini-3.1-flash-lite']);
+  });
+
   it('does not fall back on authentication failures', async () => {
     const fetchImpl = vi.fn(
       async () =>

@@ -47,6 +47,7 @@ export interface CreateAiProviderOptions {
 
 const GEMINI_FALLBACK_MODELS = ['gemini-3.1-flash-lite', 'gemini-3.8-flash'];
 const RATE_LIMIT_COOLDOWN_MS = 60_000;
+const TIMEOUT_COOLDOWN_MS = 15_000;
 const MODEL_MISSING_COOLDOWN_MS = 5 * 60_000;
 const MAX_COOLDOWN_MS = 5 * 60_000;
 const SAFE_ERROR_TOKEN = /^[A-Za-z0-9._-]{1,64}$/;
@@ -358,6 +359,86 @@ export function createAiProvider(options: CreateAiProviderOptions): AiProvider {
     }
   }
 
+  async function completeOnce(completionRequest: AiCompletionRequest): Promise<AiCompletionResult> {
+    if (!configured || apiKey === undefined) {
+      recordFailure('not_configured');
+      return {
+        ok: false,
+        reason: 'not_configured',
+        provenance: fallbackProvenance(),
+      };
+    }
+
+    const now = Date.now();
+    const orderedModels = [
+      ...new Set([preferredModel, configuredModel, ...modelCandidates]),
+    ].filter((model) => model.length > 0);
+    const availableModels = orderedModels.filter((model) => (cooldowns.get(model) ?? 0) <= now);
+
+    if (availableModels.length === 0) {
+      recordFailure(
+        'provider_error',
+        status.lastHttpStatus,
+        status.lastErrorCode ?? 'rate_limited',
+      );
+      return {
+        ok: false,
+        reason: 'provider_error',
+        provenance: fallbackProvenance(),
+      };
+    }
+
+    let lastFailure: Extract<AttemptResult, { ok: false }> | undefined;
+
+    for (const model of availableModels) {
+      const result = await attemptModel(model, completionRequest);
+      status.model = model;
+      if (result.ok) {
+        preferredModel = model;
+        cooldowns.delete(model);
+        status.lastAttemptAt = new Date().toISOString();
+        status.lastSuccessAt = status.lastAttemptAt;
+        status.lastOutcome = 'success';
+        status.lastHttpStatus = result.httpStatus;
+        status.lastErrorCode = null;
+        return {
+          ok: true,
+          text: result.text,
+          provenance: aiProvenance(model),
+        };
+      }
+
+      lastFailure = result;
+      status.lastAttemptAt = new Date().toISOString();
+      status.lastOutcome = result.reason;
+      status.lastHttpStatus = result.httpStatus;
+      status.lastErrorCode = result.errorCode;
+
+      if (result.reason === 'timeout') {
+        cooldowns.set(model, Date.now() + TIMEOUT_COOLDOWN_MS);
+      } else if (result.reason === 'provider_error' && result.httpStatus === 429) {
+        cooldowns.set(model, Date.now() + (result.retryAfterMs ?? RATE_LIMIT_COOLDOWN_MS));
+      } else if (result.reason === 'provider_error' && result.httpStatus === 404) {
+        cooldowns.set(model, Date.now() + MODEL_MISSING_COOLDOWN_MS);
+      }
+
+      const canFallback =
+        result.reason === 'provider_error' &&
+        (result.httpStatus === 429 || result.httpStatus === 404 || result.httpStatus === 503);
+      if (!canFallback) {
+        break;
+      }
+    }
+
+    return {
+      ok: false,
+      reason: lastFailure?.reason ?? 'provider_error',
+      provenance: fallbackProvenance(),
+    };
+  }
+
+  let queue: Promise<void> = Promise.resolve();
+
   return {
     isConfigured(): boolean {
       return configured;
@@ -371,80 +452,16 @@ export function createAiProvider(options: CreateAiProviderOptions): AiProvider {
       return { ...status };
     },
 
-    async complete(completionRequest: AiCompletionRequest): Promise<AiCompletionResult> {
-      if (!configured || apiKey === undefined) {
-        recordFailure('not_configured');
-        return {
-          ok: false,
-          reason: 'not_configured',
-          provenance: fallbackProvenance(),
-        };
-      }
-
-      const now = Date.now();
-      const orderedModels = [
-        ...new Set([preferredModel, configuredModel, ...modelCandidates]),
-      ].filter((model) => model.length > 0);
-      const availableModels = orderedModels.filter((model) => (cooldowns.get(model) ?? 0) <= now);
-
-      if (availableModels.length === 0) {
-        recordFailure(
-          'provider_error',
-          status.lastHttpStatus,
-          status.lastErrorCode ?? 'rate_limited',
-        );
-        return {
-          ok: false,
-          reason: 'provider_error',
-          provenance: fallbackProvenance(),
-        };
-      }
-
-      let lastFailure: Extract<AttemptResult, { ok: false }> | undefined;
-
-      for (const model of availableModels) {
-        const result = await attemptModel(model, completionRequest);
-        status.model = model;
-        if (result.ok) {
-          preferredModel = model;
-          cooldowns.delete(model);
-          status.lastAttemptAt = new Date().toISOString();
-          status.lastSuccessAt = status.lastAttemptAt;
-          status.lastOutcome = 'success';
-          status.lastHttpStatus = result.httpStatus;
-          status.lastErrorCode = null;
-          return {
-            ok: true,
-            text: result.text,
-            provenance: aiProvenance(model),
-          };
-        }
-
-        lastFailure = result;
-        status.lastAttemptAt = new Date().toISOString();
-        status.lastOutcome = result.reason;
-        status.lastHttpStatus = result.httpStatus;
-        status.lastErrorCode = result.errorCode;
-
-        if (result.reason === 'provider_error' && result.httpStatus === 429) {
-          cooldowns.set(model, Date.now() + (result.retryAfterMs ?? RATE_LIMIT_COOLDOWN_MS));
-        } else if (result.reason === 'provider_error' && result.httpStatus === 404) {
-          cooldowns.set(model, Date.now() + MODEL_MISSING_COOLDOWN_MS);
-        }
-
-        const canFallback =
-          result.reason === 'provider_error' &&
-          (result.httpStatus === 429 || result.httpStatus === 404 || result.httpStatus === 503);
-        if (!canFallback) {
-          break;
-        }
-      }
-
-      return {
-        ok: false,
-        reason: lastFailure?.reason ?? 'provider_error',
-        provenance: fallbackProvenance(),
-      };
+    complete(completionRequest: AiCompletionRequest): Promise<AiCompletionResult> {
+      const run = queue.then(
+        () => completeOnce(completionRequest),
+        () => completeOnce(completionRequest),
+      );
+      queue = run.then(
+        () => undefined,
+        () => undefined,
+      );
+      return run;
     },
   };
 }
