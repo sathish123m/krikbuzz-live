@@ -15,6 +15,13 @@
       "when": 1798036258260,
       "tag": "0001_wooden_menace",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798359408604,
+      "tag": "0002_durable_rate_limits",
+      "breakpoints": true
     }
   ]
 }

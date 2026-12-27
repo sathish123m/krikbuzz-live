@@ -18,6 +18,18 @@ export const userRoleEnum = pgEnum('user_role', ['fan', 'admin']);
 export const matchStatusEnum = pgEnum('match_status', ['upcoming', 'live', 'completed']);
 export const predictionBucketEnum = pgEnum('prediction_bucket', ['0-5', '6-10', '11+']);
 
+export const rateLimitAttempts = pgTable(
+  'rate_limit_attempts',
+  {
+    bucket: text('bucket').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    index('rate_limit_bucket_expiry_idx').on(table.bucket, table.expiresAt),
+    index('rate_limit_expiry_idx').on(table.expiresAt),
+  ],
+);
+
 export const users = pgTable('users', {
   id: uuid('id').primaryKey().defaultRandom(),
   email: varchar('email', { length: 255 }).notNull().unique(),

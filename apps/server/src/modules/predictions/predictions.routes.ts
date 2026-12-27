@@ -1,3 +1,4 @@
+import { batchPublicRead } from '../../http/public-read.js';
 import {
   Router,
   type NextFunction,
@@ -67,6 +68,10 @@ export function createPredictionsRouter(dependencies: PredictionsRouterDependenc
     }
   });
 
+  const getLeaderboard = batchPublicRead(
+    predictionsService.getLeaderboard.bind(predictionsService),
+  );
+
   router.get('/:matchId/predictions/me', requireAuth, async (req, res, next) => {
     const parsed = myPredictionsQuerySchema.safeParse(req.query);
 
@@ -97,7 +102,7 @@ export function createPredictionsRouter(dependencies: PredictionsRouterDependenc
     }
 
     try {
-      const result = await predictionsService.getLeaderboard(getMatchId(req), parsed.data);
+      const result = await getLeaderboard(getMatchId(req), parsed.data);
       res.status(200).json(result);
     } catch (error) {
       handleServiceError(error, res, next);

@@ -4,7 +4,7 @@ export interface RateLimitResult {
 }
 
 export interface SlidingWindowRateLimiter {
-  consume(key: string): RateLimitResult;
+  consume(key: string): RateLimitResult | Promise<RateLimitResult>;
 }
 
 export interface SlidingWindowRateLimiterOptions {

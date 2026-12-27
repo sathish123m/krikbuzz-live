@@ -1,3 +1,4 @@
+import { batchPublicRead } from '../../http/public-read.js';
 import {
   Router,
   type NextFunction,
@@ -72,6 +73,10 @@ export function createMatchesRouter(dependencies: MatchesRouterDependencies = {}
     dependencies.requireAuth ?? createRequireAuth(createAuthService(dependencies.database));
   const router = Router();
 
+  const getMatch = batchPublicRead(matchesService.getMatch.bind(matchesService));
+  const getScorecard = batchPublicRead(matchesService.getScorecard.bind(matchesService));
+  const listBalls = batchPublicRead(matchesService.listBalls.bind(matchesService));
+
   router.get('/:matchId', async (req, res, next) => {
     const parsed = matchReadQuerySchema.safeParse(req.query);
 
@@ -81,7 +86,7 @@ export function createMatchesRouter(dependencies: MatchesRouterDependencies = {}
     }
 
     try {
-      const result = await matchesService.getMatch(getMatchId(req), parsed.data);
+      const result = await getMatch(getMatchId(req), parsed.data);
       res.status(200).json(result);
     } catch (error) {
       handleServiceError(error, res, next);
@@ -97,7 +102,7 @@ export function createMatchesRouter(dependencies: MatchesRouterDependencies = {}
     }
 
     try {
-      const result = await matchesService.getScorecard(getMatchId(req), parsed.data);
+      const result = await getScorecard(getMatchId(req), parsed.data);
       res.status(200).json(result);
     } catch (error) {
       handleServiceError(error, res, next);
@@ -113,7 +118,7 @@ export function createMatchesRouter(dependencies: MatchesRouterDependencies = {}
     }
 
     try {
-      const result = await matchesService.listBalls(getMatchId(req), parsed.data);
+      const result = await listBalls(getMatchId(req), parsed.data);
       res.status(200).json({ balls: result });
     } catch (error) {
       handleServiceError(error, res, next);

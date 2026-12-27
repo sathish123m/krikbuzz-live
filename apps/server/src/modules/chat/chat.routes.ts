@@ -1,3 +1,4 @@
+import { batchPublicRead } from '../../http/public-read.js';
 import {
   Router,
   type NextFunction,
@@ -80,6 +81,8 @@ export function createChatRouter(dependencies: ChatRouterDependencies = {}): Rou
     }
   });
 
+  const listMessages = batchPublicRead(chatService.listMessages.bind(chatService));
+
   router.get('/:matchId/chat/messages', async (req, res, next) => {
     const parsed = chatMessagesQuerySchema.safeParse(req.query);
 
@@ -89,7 +92,7 @@ export function createChatRouter(dependencies: ChatRouterDependencies = {}): Rou
     }
 
     try {
-      const messages = await chatService.listMessages(getMatchId(req), parsed.data.limit);
+      const messages = await listMessages(getMatchId(req), parsed.data.limit);
       res.status(200).json({ messages });
     } catch (error) {
       handleServiceError(error, res, next);

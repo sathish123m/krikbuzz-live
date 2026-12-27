@@ -6,10 +6,15 @@ import { closeDatabase } from './db/client.js';
 import { env } from './env.js';
 import { attachRealtimeGateway } from './realtime/gateway.js';
 import { createRealtimeHub } from './realtime/hub.js';
+import { createPostgresHub } from './realtime/postgres-hub.js';
 
 const webDistDir = fileURLToPath(new URL('../../web/dist', import.meta.url));
 const hasWebBuild = existsSync(path.join(webDistDir, 'index.html'));
-const realtimeHub = createRealtimeHub();
+const realtimeHub = env.REALTIME_DATABASE_URL
+  ? await createPostgresHub(env.REALTIME_DATABASE_URL, env.JWT_SECRET, () =>
+      shutdown('realtime_disconnected'),
+    )
+  : createRealtimeHub();
 
 const app = createApp({
   webDistDir: hasWebBuild ? webDistDir : undefined,
@@ -24,7 +29,7 @@ const realtimeGateway = attachRealtimeGateway(server, { hub: realtimeHub });
 
 let shuttingDown = false;
 
-function shutdown(signal: NodeJS.Signals): void {
+function shutdown(signal: NodeJS.Signals | 'realtime_disconnected'): void {
   if (shuttingDown) {
     return;
   }
@@ -36,40 +41,22 @@ function shutdown(signal: NodeJS.Signals): void {
   }, 10_000);
 
   void (async () => {
+    const drained = new Promise<void>((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
+      server.closeIdleConnections();
+    });
     try {
-      await realtimeGateway.close();
+      await Promise.all([drained, realtimeGateway.close()]);
+      await realtimeHub.close();
+      await closeDatabase();
+      clearTimeout(forceExit);
+      process.exit(signal === 'realtime_disconnected' ? 1 : 0);
     } catch (error) {
       console.error(
-        `[server] error while closing realtime gateway: ${
-          error instanceof Error ? error.name : 'unknown'
-        }`,
+        `[server] error during shutdown: ${error instanceof Error ? error.name : 'unknown'}`,
       );
-    } finally {
-      realtimeHub.close();
+      process.exit(1);
     }
-
-    server.close((error) => {
-      if (error) {
-        console.error(`[server] error while closing HTTP server: ${error.name}`);
-      }
-
-      void closeDatabase()
-        .then(() => {
-          clearTimeout(forceExit);
-          process.exit(0);
-        })
-        .catch((closeError: unknown) => {
-          console.error(
-            `[server] error while closing database: ${
-              closeError instanceof Error ? closeError.name : 'unknown'
-            }`,
-          );
-          clearTimeout(forceExit);
-          process.exit(1);
-        });
-    });
-
-    server.closeIdleConnections();
   })();
 }
 

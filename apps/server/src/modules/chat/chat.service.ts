@@ -3,10 +3,8 @@ import { createAiProvider } from '../../ai/ai.provider.js';
 import { db, type Database } from '../../db/client.js';
 import { chatMessages, matches, users } from '../../db/schema.js';
 import { env } from '../../env.js';
-import {
-  createSlidingWindowRateLimiter,
-  type SlidingWindowRateLimiter,
-} from '../../http/rate-limit.js';
+import { createPostgresRateLimiter } from '../../http/postgres-rate-limit.js';
+import type { SlidingWindowRateLimiter } from '../../http/rate-limit.js';
 import type { RealtimeHub } from '../../realtime/hub.js';
 import type { AuthUser } from '../auth/auth.service.js';
 import { createModerationService, type ModerationService } from './moderation.js';
@@ -76,10 +74,14 @@ export function createChatService(options: ChatServiceOptions = {}): ChatService
     );
   const rateLimiter =
     options.rateLimiter ??
-    createSlidingWindowRateLimiter({
-      max: DEFAULT_RATE_LIMIT_MAX,
-      windowMs: DEFAULT_RATE_LIMIT_WINDOW_MS,
-    });
+    createPostgresRateLimiter(
+      'chat',
+      {
+        max: DEFAULT_RATE_LIMIT_MAX,
+        windowMs: DEFAULT_RATE_LIMIT_WINDOW_MS,
+      },
+      database,
+    );
   const realtimeHub = options.realtimeHub;
 
   async function ensureMatchExists(matchId: string): Promise<void> {
@@ -102,7 +104,7 @@ export function createChatService(options: ChatServiceOptions = {}): ChatService
     ): Promise<CreateChatMessageResult> {
       await ensureMatchExists(matchId);
 
-      const rateLimit = rateLimiter.consume(user.id);
+      const rateLimit = await rateLimiter.consume(user.id);
       if (!rateLimit.allowed) {
         throw new ChatServiceError(
           429,
