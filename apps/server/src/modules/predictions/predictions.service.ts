@@ -167,6 +167,7 @@ export function createPredictionsService(database: Database = db): PredictionsSe
             status: matches.status,
             currentInnings: matches.currentInnings,
             oversPerInnings: matches.oversPerInnings,
+            source: matches.source,
           })
           .from(matches)
           .where(eq(matches.id, matchId))
@@ -190,6 +191,22 @@ export function createPredictionsService(database: Database = db): PredictionsSe
 
         if (input.innings !== match.currentInnings || input.over >= match.oversPerInnings) {
           throw new PredictionsServiceError(400, 'INVALID_PREDICTION', 'Invalid prediction window');
+        }
+
+        if (match.source === 'provider') {
+          const [providerBall] = await tx
+            .select({ id: balls.id })
+            .from(balls)
+            .where(and(eq(balls.matchId, matchId), eq(balls.cycle, cycle)))
+            .limit(1);
+
+          if (!providerBall) {
+            throw new PredictionsServiceError(
+              409,
+              'PREDICTION_CLOSED',
+              'Predictions are unavailable until provider delivery detail is available',
+            );
+          }
         }
 
         const [existingBall] = await tx

@@ -127,6 +127,7 @@ export function ClubCentre({
                   snapshot={snapshot}
                   card={card}
                   entries={entries}
+                  providerFixture={providerFixture}
                   balls={balls}
                   ask={() => {
                     location.hash = 'ask';
@@ -135,7 +136,9 @@ export function ClubCentre({
                 />
               )}
               {tab === 'scorecard' && <Scorecard card={card} match={snapshot.match} />}
-              {tab === 'commentary' && <CommentaryFeed entries={entries} />}
+              {tab === 'commentary' && (
+                <CommentaryFeed entries={entries} providerFixture={providerFixture} />
+              )}
               {tab === 'fan' && (
                 <FanZone
                   chat={live.chat}

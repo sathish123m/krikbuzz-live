@@ -1,11 +1,14 @@
 import type { Commentary } from '../api/types';
+import type { LiveFixture } from '@krikbuzz/shared';
 import { panel, eyebrow, Source } from './ui';
 export function CommentaryFeed({
   entries,
   preview = false,
+  providerFixture,
 }: {
   entries: Commentary[];
   preview?: boolean;
+  providerFixture?: LiveFixture;
 }) {
   return (
     <section className={panel}>
@@ -25,7 +28,24 @@ export function CommentaryFeed({
           </a>
         )}
       </div>
-      {entries.length ? (
+      {providerFixture?.commentary?.length ? (
+        <ol className="mt-4 divide-y divide-line">
+          {(preview ? providerFixture.commentary.slice(0, 2) : providerFixture.commentary).map(
+            (line) => (
+              <li key={line.at} className="py-4 motion-safe:animate-arrive">
+                <p className="mb-2 leading-relaxed">{line.text}</p>
+                <span
+                  className={`inline-block rounded border px-2 py-0.5 text-xs font-medium ${
+                    line.source === 'ai' ? 'border-mint/50 text-mint' : 'border-line text-muted'
+                  }`}
+                >
+                  {line.source === 'ai' ? 'AI commentary' : 'Score feed'}
+                </span>
+              </li>
+            ),
+          )}
+        </ol>
+      ) : entries.length ? (
         <ol className="mt-4 divide-y divide-line">
           {(preview ? entries.slice(0, 2) : entries).map((line) => (
             <li key={line.seq} className="flex gap-4 py-4 motion-safe:animate-arrive">

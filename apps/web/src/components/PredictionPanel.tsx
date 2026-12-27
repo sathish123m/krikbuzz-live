@@ -114,14 +114,21 @@ export function PredictionPanel({
   const [selection, setSelection] = useState<{ windowId: string; bucket: Bucket }>();
   const selected = selection?.windowId === windowId ? selection.bucket : undefined;
   const action = useMatchAction(session?.token, logout);
-  const open = status === 'live' && over < oversPerInnings;
+  const open =
+    status === 'live' && over < oversPerInnings && (source === 'club' || balls.length > 0);
   return (
     <div className="grid gap-4">
       <section className={panel}>
         <p className={eyebrow}>Over forecast</p>
         <h2 className="mt-1 text-2xl font-bold">Make your prediction</h2>
         <p className="mt-2 text-muted">Predict the runs conceded in the next over.</p>
-        {!open && <p className="mt-4 text-gold">No open over in the current innings.</p>}
+        {!open && (
+          <p className="mt-4 text-gold">
+            {source === 'provider' && balls.length === 0
+              ? 'Predictions are unavailable until provider delivery detail is available.'
+              : 'No open over in the current innings.'}
+          </p>
+        )}
         {!session ? (
           <button className={`${primary} mt-4`} onClick={signin}>
             Sign in to predict

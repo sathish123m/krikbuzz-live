@@ -1,5 +1,7 @@
 import { asc, eq } from 'drizzle-orm';
+import request from 'supertest';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createApp } from '../src/app.js';
 import { closeDatabase, db } from '../src/db/client.js';
 import { balls, matches } from '../src/db/schema.js';
 import {
@@ -430,6 +432,30 @@ describe('provider fixture and ball sync', () => {
     const nextSync = createProviderSync({ token: TOKEN, request: requestOk });
     await nextSync.sync([inningsFixture]);
     expect(await db.select().from(balls)).toHaveLength(1);
+  });
+
+  it('allows provider predictions only after provider delivery detail is available', async () => {
+    const sync = createProviderSync({
+      token: TOKEN,
+      request: mockFetch(() => fixtureResponse([])),
+    });
+    await sync.sync([fixtureInput]);
+
+    const app = createApp({ readinessProbe: async () => true });
+    const signup = await request(app)
+      .post('/api/auth/signup')
+      .send({ email: 'provider-fan@example.com', password: 'CorrectHorse1!', name: 'Provider Fan' })
+      .expect(201);
+
+    await request(app)
+      .post('/api/matches/sportmonks-501/predictions')
+      .set('authorization', `Bearer ${signup.body.token}`)
+      .send({ innings: 1, over: 0, bucket: '0-5' })
+      .set('x-request-id', 'provider-no-detail')
+      .expect(409)
+      .expect(({ body }) => {
+        expect(body).toMatchObject({ code: 'PREDICTION_CLOSED' });
+      });
   });
 
   it('blocks local club scoring and completion on provider matches', async () => {

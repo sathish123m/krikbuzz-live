@@ -1,4 +1,5 @@
 import type { Ball, Card, Commentary, Match, Snapshot } from '../api/types';
+import type { LiveFixture } from '@krikbuzz/shared';
 import { CommentaryFeed } from './CommentaryFeed';
 import { eyebrow, panel, primary } from './ui';
 
@@ -129,12 +130,14 @@ export function MatchView({
   card,
   balls,
   entries,
+  providerFixture,
   ask,
 }: {
   snapshot: Snapshot;
   card?: Card;
   balls: Ball[];
   entries: Commentary[];
+  providerFixture?: LiveFixture;
   ask: () => void;
 }) {
   return (
@@ -144,7 +147,7 @@ export function MatchView({
         <RecentBalls balls={balls} provider={snapshot.match.source === 'provider'} />
       </div>
       <div className="grid gap-4">
-        <CommentaryFeed entries={entries} preview />
+        <CommentaryFeed entries={entries} providerFixture={providerFixture} preview />
         <section className={`${panel} bg-linear-to-br from-panel to-raised`}>
           <p className={eyebrow}>Match intelligence</p>
           <h2 className="mt-2 text-2xl font-bold">Ask the match</h2>

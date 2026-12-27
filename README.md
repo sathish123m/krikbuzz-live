@@ -10,7 +10,7 @@ A mobile-first cricket match centre for real matches. Follow live scores from a 
 - **Read AI commentary:** confirmed scoreboard changes create a fact sheet. When an AI provider is configured, a grounded broadcast update is generated on scoreboard changes and labelled **AI commentary**; persisted provider deliveries can also produce grounded ball commentary when the feed supplies them. Otherwise the confirmed score update stays labelled **Score feed**. Nothing is fabricated when delivery detail is unavailable.
 - **Score a real club match:** an authenticated admin can create a local fixture and record each observed delivery, with persisted scorecards, commentary, WebSocket updates, chat and over predictions. Finishing the match closes scoring and removes it from the live list.
 - **Create a real account:** email/password signup and login use PostgreSQL-backed identities and hashed passwords. Public signup creates fan accounts; the account menu is available even when no match is live.
-- **Join the Fan Zone:** read live chat, post moderated messages, predict an over's run bundle and follow the leaderboard for locally scored club matches. Each over settles exactly once.
+- **Join the Fan Zone:** read live chat, post moderated messages, predict an over's run bundle and follow the leaderboard. Locally scored club matches always use the persisted ball ledger; provider predictions are enabled only when Sportmonks returns usable delivery detail. Each over settles exactly once.
 - **Reconnect:** one WebSocket carries live updates for locally scored and provider matches. Missed balls replay from a cursor; REST supplies authoritative snapshots and chat/commentary history.
 
 ## Feature status
