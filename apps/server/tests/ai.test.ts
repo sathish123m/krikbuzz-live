@@ -191,6 +191,101 @@ describe('AI provider', () => {
     expect(JSON.stringify(failureStatus)).not.toContain('secret-test-key');
   });
 
+  it('falls back across Gemini models on quota errors and remembers the active model', async () => {
+    const models: string[] = [];
+    const fetchImpl = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { model: string };
+      models.push(body.model);
+      if (body.model === 'gemini-helium') {
+        return new Response('Too Many Requests', {
+          status: 429,
+          headers: { 'retry-after': '60' },
+        });
+      }
+      return new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), {
+        status: 200,
+      });
+    });
+    const provider = createAiProvider({
+      apiKey: 'test-key',
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      model: 'gemini-helium',
+      timeoutMs: 1000,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+
+    const first = await provider.complete({ system: 's', user: 'u' });
+    expect(first).toMatchObject({
+      ok: true,
+      provenance: { source: 'ai', model: 'gemini-3.1-flash-lite' },
+    });
+    expect(models).toEqual(['gemini-helium', 'gemini-3.1-flash-lite']);
+    expect(provider.status?.()).toMatchObject({
+      model: 'gemini-3.1-flash-lite',
+      lastOutcome: 'success',
+      lastHttpStatus: 200,
+      lastErrorCode: null,
+    });
+
+    await provider.complete({ system: 's', user: 'u' });
+    expect(models).toEqual(['gemini-helium', 'gemini-3.1-flash-lite', 'gemini-3.1-flash-lite']);
+  });
+
+  it('extracts safe error tokens from non-JSON quota responses and cools down limited models', async () => {
+    const fetchImpl = vi.fn(
+      async () => new Response('RESOURCE_EXHAUSTED quota exceeded', { status: 429 }),
+    );
+    const provider = createAiProvider({
+      apiKey: 'secret-test-key',
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      model: 'gemini-helium',
+      fallbackModels: ['gemini-3.1-flash-lite'],
+      timeoutMs: 1000,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+
+    await expect(provider.complete({ system: 's', user: 'u' })).resolves.toMatchObject({
+      ok: false,
+      reason: 'provider_error',
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    const status = provider.status?.();
+    expect(status).toMatchObject({
+      lastOutcome: 'provider_error',
+      lastHttpStatus: 429,
+      lastErrorCode: 'RESOURCE_EXHAUSTED',
+    });
+    expect(JSON.stringify(status)).not.toContain('secret-test-key');
+
+    await provider.complete({ system: 's', user: 'u' });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not fall back on authentication failures', async () => {
+    const fetchImpl = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ error: { code: 'invalid_api_key' } }), { status: 401 }),
+    );
+    const provider = createAiProvider({
+      apiKey: 'test-key',
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      model: 'gemini-helium',
+      fallbackModels: ['gemini-3.1-flash-lite'],
+      timeoutMs: 1000,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+
+    await expect(provider.complete({ system: 's', user: 'u' })).resolves.toMatchObject({
+      ok: false,
+      reason: 'provider_error',
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(provider.status?.()).toMatchObject({
+      lastHttpStatus: 401,
+      lastErrorCode: 'invalid_api_key',
+    });
+  });
+
   it('maps non-2xx, invalid JSON, invalid content shapes, and fetch rejection to provider_error', async () => {
     const responses: Array<() => Promise<Response>> = [
       async () => new Response('nope', { status: 500 }),

@@ -42,9 +42,11 @@ export function officialCurrentScore(
 }
 
 /**
- * Merge official provider innings totals with ball-level scorecards. Innings
- * without persisted deliveries are shown as official totals with empty detail
- * tables rather than as 0/0 or omitted scorecards.
+ * Merge official provider innings totals with ball-level scorecards. The
+ * official feed is authoritative for innings totals (runs, wickets, overs);
+ * persisted deliveries provide batting and bowling detail when available.
+ * Innings without persisted deliveries keep official totals with empty detail
+ * tables rather than showing 0/0 or omitting the scorecard.
  */
 export function mergeOfficialScorecard(
   snapshot: OfficialScoreSnapshot | null | undefined,
@@ -55,7 +57,16 @@ export function mergeOfficialScorecard(
   const merged = snapshot.innings
     .slice()
     .sort((left, right) => left.number - right.number)
-    .map((innings) => computedByInnings.get(innings.number) ?? officialInningsScorecard(innings));
+    .map((innings) => {
+      const computedEntry = computedByInnings.get(innings.number);
+      if (!computedEntry) return officialInningsScorecard(innings);
+      return {
+        ...computedEntry,
+        ...officialInningsScore(innings),
+        batting: computedEntry.batting,
+        bowling: computedEntry.bowling,
+      };
+    });
   const known = new Set(snapshot.innings.map((innings) => innings.number));
   for (const entry of computed) {
     if (!known.has(entry.innings)) merged.push(entry);

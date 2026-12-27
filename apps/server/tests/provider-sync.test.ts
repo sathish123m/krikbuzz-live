@@ -32,7 +32,7 @@ const fixtureInput: ProviderFixtureInput = {
   statusLabel: '1st Innings',
   oversPerInnings: 20,
   currentInnings: 1,
-  innings: [{ team: 'India', number: 1, runs: 0, wickets: 0, overs: 0 }],
+  innings: [{ team: 'India', number: 1, runs: 8, wickets: 1, overs: 0.3 }],
   signature: 'sig-1',
 };
 
@@ -293,6 +293,17 @@ describe('provider fixture and ball sync', () => {
       { seq: 5, useAi: true },
     ]);
     expect(settlement.settled).toContain('sportmonks-501');
+
+    const service = createMatchesService(db);
+    const card = await service.getScorecard('sportmonks-501', {});
+    expect(card.innings[0]).toMatchObject({
+      innings: 1,
+      runs: 8,
+      wickets: 1,
+      legalBalls: 3,
+      overs: '0.3',
+    });
+    expect(card.innings[0]?.batting.some((line) => line.batter === 'Alex Batter')).toBe(true);
 
     await sync.sync([fixtureInput]);
     expect(request).toHaveBeenCalledTimes(1);
