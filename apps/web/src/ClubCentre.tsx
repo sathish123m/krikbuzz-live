@@ -1,0 +1,172 @@
+import { useCallback, useEffect, useState } from 'react';
+import { AdminOps } from './components/AdminOps';
+import { FanZone } from './components/FanZone';
+import { useSession } from './auth/useSession';
+import { AskPanel } from './components/AskPanel';
+import { CommentaryFeed } from './components/CommentaryFeed';
+import { MatchView } from './components/MatchView';
+import { Nav, currentTab } from './components/Navigation';
+import { Scorecard } from './components/Scorecard';
+import { eyebrow, panel, secondary, Skeleton } from './components/ui';
+import { useMatchRealtime } from './realtime/useMatchRealtime';
+
+export function ClubCentre({
+  auth,
+  signin,
+  onMatchFinished,
+}: {
+  auth: ReturnType<typeof useSession>;
+  signin: () => void;
+  onMatchFinished?: () => void;
+}) {
+  const [tab, setTab] = useState(currentTab);
+  const live = useMatchRealtime();
+  const { snapshot, card, entries, balls } = live;
+
+  useEffect(() => {
+    const change = () => {
+      const next = currentTab();
+      if (location.hash !== `#${next}`) history.replaceState(null, '', `#${next}`);
+      setTab(next);
+      window.scrollTo(0, 0);
+    };
+    change();
+    window.addEventListener('hashchange', change);
+    return () => window.removeEventListener('hashchange', change);
+  }, []);
+
+  const logout = useCallback(() => auth.save(null), [auth.save]);
+
+  return (
+    <>
+      <div className="mx-auto hidden max-w-6xl px-4 pt-4 sm:px-8 lg:block">
+        <Nav tab={tab} admin={auth.session?.user.role === 'admin'} />
+      </div>
+      <main
+        id="content"
+        tabIndex={-1}
+        className="mx-auto min-h-[75vh] max-w-6xl px-4 pt-7 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-8 sm:pt-10"
+      >
+        <div className="mb-6">
+          <p className={`${eyebrow} flex items-center gap-2`}>
+            <span className="h-0.5 w-6 bg-gold" /> Cricket / Match centre
+          </p>
+          <div className="mt-2 flex flex-wrap items-center gap-3">
+            <h1 className="text-3xl font-black tracking-tight sm:text-5xl">
+              {snapshot?.match.title ?? 'Match centre'}
+            </h1>
+            <span
+              role="status"
+              className="inline-flex items-center gap-1.5 rounded-full border border-line px-2.5 py-1 text-xs text-muted"
+            >
+              <span
+                className={`size-1.5 rounded-full ${
+                  live.connection === 'Connected'
+                    ? 'bg-mint'
+                    : live.connection === 'Offline'
+                      ? 'bg-muted'
+                      : 'bg-gold'
+                }`}
+              />
+              {live.connection}
+            </span>
+          </div>
+          {snapshot && (
+            <p className="mt-2 text-sm text-muted">
+              {snapshot.match.venue} <span aria-hidden="true"> / </span>{' '}
+              {snapshot.match.oversPerInnings} overs per innings
+            </p>
+          )}
+        </div>
+        {auth.notice && (
+          <div className={`${panel} mb-4`}>
+            Session restore: {auth.notice}{' '}
+            <button disabled={auth.restoring} className={secondary} onClick={auth.retry}>
+              Retry session
+            </button>
+          </div>
+        )}
+        {live.problem && (
+          <section
+            role="alert"
+            className={`${panel} mb-4 flex flex-wrap items-center justify-between gap-3`}
+          >
+            <div>
+              <h2 className="font-bold">Match update unavailable</h2>
+              <p className="text-sm text-muted">{live.problem}</p>
+            </div>
+            <button className={secondary} onClick={live.retry}>
+              Retry
+            </button>
+          </section>
+        )}
+        {live.loading ? (
+          <Skeleton />
+        ) : (
+          snapshot && (
+            <>
+              {tab === 'match' && (
+                <MatchView
+                  snapshot={snapshot}
+                  card={card}
+                  entries={entries}
+                  balls={balls}
+                  ask={() => {
+                    location.hash = 'ask';
+                    if (!auth.session && !auth.restoring) signin();
+                  }}
+                />
+              )}
+              {tab === 'scorecard' && <Scorecard card={card} match={snapshot.match} />}
+              {tab === 'commentary' && <CommentaryFeed entries={entries} />}
+              {tab === 'fan' && (
+                <FanZone
+                  chat={live.chat}
+                  snapshot={snapshot}
+                  balls={balls}
+                  session={auth.session}
+                  signin={signin}
+                  logout={logout}
+                  refreshMatch={live.refreshSnapshot}
+                />
+              )}
+              {tab === 'admin' &&
+                (auth.session?.user.role === 'admin' ? (
+                  <AdminOps
+                    key={auth.session.user.id}
+                    session={auth.session}
+                    logout={logout}
+                    snapshot={snapshot}
+                    refreshMatch={live.refreshSnapshot}
+                    onFinished={onMatchFinished}
+                  />
+                ) : auth.restoring ? (
+                  <Skeleton />
+                ) : (
+                  <section className={panel}>
+                    <h2 className="text-xl font-bold">Admins only</h2>
+                    <p className="my-3 text-muted">
+                      Sign in with an admin account to manage this match.
+                    </p>
+                    <button className={secondary} onClick={signin}>
+                      Sign in
+                    </button>
+                  </section>
+                ))}
+            </>
+          )
+        )}
+        <div hidden={tab !== 'ask' || live.loading || !snapshot}>
+          <AskPanel
+            key={auth.session?.token ? 'user-' + auth.session.user.id : 'guest'}
+            session={auth.session}
+            restoring={auth.restoring}
+            signin={signin}
+            logout={logout}
+          />
+        </div>
+      </main>
+      <Nav mobile tab={tab} admin={auth.session?.user.role === 'admin'} />
+    </>
+  );
+}

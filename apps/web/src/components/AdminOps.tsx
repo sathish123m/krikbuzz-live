@@ -7,6 +7,7 @@ interface Props {
   session: Session;
   logout: () => void;
   refreshMatch: () => void;
+  onFinished?: () => void;
   snapshot: Snapshot;
 }
 function NumberField({
@@ -80,10 +81,13 @@ function ManualBall({ session, logout, refreshMatch, snapshot }: Props) {
     <details className={panel}>
       <summary className="min-h-11 cursor-pointer text-xl font-bold">Manual ball entry</summary>
       <p className="mb-4 text-sm text-muted">
-        Advanced controls for manual demos and edge cases. Over index starts at zero.
+        Record the delivery observed on the field. Over index starts at zero.
       </p>
       <form onSubmit={submit}>
-        <fieldset disabled={action.busy} className="grid min-w-0 grid-cols-2 gap-3">
+        <fieldset
+          disabled={action.busy || snapshot.match.status === 'completed'}
+          className="grid min-w-0 grid-cols-2 gap-3"
+        >
           <NumberField name="cycle" label="Cycle" min={1} max={1000} initial={snapshot.cycle} />
           <NumberField
             name="innings"
@@ -135,8 +139,8 @@ function ManualBall({ session, logout, refreshMatch, snapshot }: Props) {
   );
 }
 export function AdminOps(props: Props) {
-  const [count, setCount] = useState('1');
   const action = useMatchAction(props.session.token, props.logout);
+  const completed = props.snapshot.match.status === 'completed';
   return (
     <div className="mx-auto grid max-w-3xl gap-4">
       <div>
@@ -147,51 +151,33 @@ export function AdminOps(props: Props) {
         </p>
       </div>
       <section className={panel}>
-        <h3 className="text-xl font-bold">Simulate match</h3>
-        <form
-          className="mt-4"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void action.post<{ balls: Ball[]; completed: boolean }>(
-              'simulate',
-              { count: Number(count) },
-              (result) => {
-                props.refreshMatch();
-                return `Simulated ${result.balls.length} ${result.balls.length === 1 ? 'ball' : 'balls'}.${result.completed ? ' Match completed.' : ''}`;
-              },
-            );
-          }}
-        >
-          <fieldset disabled={action.busy}>
-            <label className="text-sm font-semibold">
-              Balls to simulate
-              <input
-                className={field}
-                type="number"
-                required
-                min={1}
-                max={300}
-                step={1}
-                value={count}
-                onChange={(e) => setCount(e.target.value)}
-              />
-            </label>
-            <div className="my-3 flex flex-wrap gap-2">
-              {[1, 6, 10, 300].map((n) => (
-                <button
-                  key={n}
-                  className={secondary}
-                  type="button"
-                  onClick={() => setCount(String(n))}
-                >
-                  {n === 300 ? 'Next 300' : `+${n} ${n === 1 ? 'ball' : 'balls'}`}
-                </button>
-              ))}
-            </div>
-            <button className={primary}>{action.busy ? 'Simulating…' : 'Simulate'}</button>
-          </fieldset>
-        </form>
-        <p className="mt-3 text-mint" role="status">
+        <h2 className="text-xl font-bold">Match status</h2>
+        {completed ? (
+          <p className="mt-2 text-sm text-muted">
+            This match is completed and no longer accepts deliveries.
+          </p>
+        ) : (
+          <>
+            <p className="mt-2 text-sm text-muted">
+              Finish the match when play is over to close scoring and remove it from the live list.
+            </p>
+            <button
+              className={`${secondary} mt-4`}
+              disabled={action.busy}
+              onClick={() => {
+                if (!window.confirm('Finish this match and close scoring?')) return;
+                void action.post('finish', {}, () => {
+                  props.refreshMatch();
+                  props.onFinished?.();
+                  return 'Match completed.';
+                });
+              }}
+            >
+              {action.busy ? 'Finishing…' : 'Finish match'}
+            </button>
+          </>
+        )}
+        <p role="status" className="mt-3 text-mint">
           {action.notice}
         </p>
       </section>

@@ -1,6 +1,3 @@
-import type { User } from '../api/types';
-import type { Connection } from '../realtime/useMatchRealtime';
-import { secondary } from './ui';
 const tabs = {
   match: 'Match',
   scorecard: 'Scorecard',
@@ -74,58 +71,5 @@ export function Nav({
           </a>
         ))}
     </nav>
-  );
-}
-export function Header({
-  tab,
-  connection,
-  user,
-  auth,
-  restoring,
-}: {
-  tab: Tab;
-  connection: Connection;
-  user?: User;
-  auth: () => void;
-  restoring: boolean;
-}) {
-  return (
-    <header className="border-b border-line bg-night">
-      <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-8">
-        <a href="#match" className="flex min-h-11 items-center gap-2.5 font-black tracking-tight">
-          <svg aria-hidden="true" viewBox="0 0 40 40" className="size-9 rounded-lg bg-gold">
-            <path fill="#0b1919" d="m8 28 5-17h5l-5 17zm8 0 5-17h5l-5 17zm9 0 4-13h4l-4 13z" />
-          </svg>
-          <span className="text-xl">
-            Krikbuzz <span className="text-gold">Live</span>
-          </span>
-        </a>
-        <Nav tab={tab} admin={user?.role === 'admin'} />
-        <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
-          {user && (
-            <span className="max-w-24 truncate text-sm" title={user.name}>
-              {user.name}
-            </span>
-          )}
-          {user?.role === 'admin' && (
-            <span className="rounded border border-gold/40 px-1.5 py-0.5 text-xs text-gold">
-              Admin
-            </span>
-          )}
-          <button id="auth-action" className={secondary} disabled={restoring} onClick={auth}>
-            {restoring ? 'Restoring…' : user ? 'Logout' : 'Sign in'}
-          </button>
-          <div
-            role="status"
-            className="flex items-center gap-1.5 rounded-full border border-line px-2.5 py-1 text-xs text-muted"
-          >
-            <span
-              className={`size-1.5 rounded-full ${connection === 'Connected' ? 'bg-mint' : connection === 'Offline' ? 'bg-muted' : 'bg-gold'}`}
-            />
-            {connection}
-          </div>
-        </div>
-      </div>
-    </header>
   );
 }

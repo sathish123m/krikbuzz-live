@@ -4,6 +4,7 @@ import jwt, { type SignOptions } from 'jsonwebtoken';
 import { db, type Database } from '../../db/client.js';
 import { users } from '../../db/schema.js';
 import { env } from '../../env.js';
+import { isDisabledAccountEmail } from '../../legacy-fixtures.js';
 import type { LoginInput, SignupInput } from './auth.schema.js';
 
 export type UserRole = (typeof users.$inferSelect)['role'];
@@ -110,11 +111,14 @@ export function createAuthService(database: Database = db): AuthService {
       .where(eq(users.id, id))
       .limit(1);
 
-    return user;
+    return user && isDisabledAccountEmail(user.email) ? undefined : user;
   }
 
   return {
     async signup(input: SignupInput): Promise<AuthResult> {
+      if (isDisabledAccountEmail(input.email)) {
+        throw new AuthServiceError(403, 'FORBIDDEN', 'Reserved email domain');
+      }
       const passwordHash = await hash(input.password, env.BCRYPT_ROUNDS);
 
       let user: AuthUser | undefined;
@@ -158,7 +162,7 @@ export function createAuthService(database: Database = db): AuthService {
       const passwordHash = row?.passwordHash ?? DUMMY_PASSWORD_HASH;
       const passwordMatches = await compare(input.password, passwordHash);
 
-      if (!row || !passwordMatches) {
+      if (!row || !passwordMatches || isDisabledAccountEmail(row.email)) {
         throw new AuthServiceError(401, 'INVALID_CREDENTIALS', 'Invalid email or password');
       }
 

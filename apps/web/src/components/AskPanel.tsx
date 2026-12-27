@@ -1,3 +1,4 @@
+import { useMatchId } from '../api/match-context';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, explain } from '../api/client';
 import type { Answer, Session } from '../api/types';
@@ -19,6 +20,7 @@ export function AskPanel({
   logout: () => void;
   restoring: boolean;
 }) {
+  const matchId = useMatchId();
   const [question, setQuestion] = useState('');
   const [history, setHistory] = useState<(Answer & { question: string })[]>([]);
   const [busy, setBusy] = useState(false);
@@ -53,7 +55,7 @@ export function AskPanel({
     setMessage('');
     const asked = question.trim();
     try {
-      const result = await api<Answer>('/matches/demo/ask', {
+      const result = await api<Answer>(`/matches/${encodeURIComponent(matchId)}/ask`, {
         token: session.token,
         body: { question: asked },
         signal: controller.signal,

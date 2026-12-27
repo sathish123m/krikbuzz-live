@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
 import { closeDatabase } from './db/client.js';
 import { env } from './env.js';
+import { createLiveFeed } from './modules/live/live-feed.js';
+import { createAiProvider } from './ai/ai.provider.js';
 import { attachRealtimeGateway } from './realtime/gateway.js';
 import { createRealtimeHub } from './realtime/hub.js';
 import { createPostgresHub } from './realtime/postgres-hub.js';
@@ -16,7 +18,18 @@ const realtimeHub = env.REALTIME_DATABASE_URL
     )
   : createRealtimeHub();
 
+const liveFeed = createLiveFeed(
+  env.SPORTMONKS_API_TOKEN,
+  createAiProvider({
+    apiKey: env.AI_API_KEY,
+    baseUrl: env.AI_BASE_URL,
+    model: env.AI_MODEL,
+    timeoutMs: env.AI_TIMEOUT_MS,
+  }),
+);
+liveFeed.start();
 const app = createApp({
+  liveFeed,
   webDistDir: hasWebBuild ? webDistDir : undefined,
   realtimeHub,
 });
@@ -34,6 +47,7 @@ function shutdown(signal: NodeJS.Signals | 'realtime_disconnected'): void {
     return;
   }
   shuttingDown = true;
+  liveFeed.stop();
 
   const forceExit = setTimeout(() => {
     console.error(`[server] forced exit after timeout (${signal})`);

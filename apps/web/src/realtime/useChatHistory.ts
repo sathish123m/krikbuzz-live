@@ -1,8 +1,10 @@
+import { useMatchId } from '../api/match-context';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, explain } from '../api/client';
 import type { ChatMessage } from '../api/types';
 
 export function useChatHistory() {
+  const matchId = useMatchId();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -24,7 +26,7 @@ export function useChatHistory() {
     setError('');
     try {
       const result = await api<{ messages: ChatMessage[] }>(
-        '/matches/demo/chat/messages?limit=50',
+        `/matches/${encodeURIComponent(matchId)}/chat/messages?limit=50`,
         { signal: controller.signal },
       );
       if (!controller.signal.aborted) merge(result.messages);
@@ -33,8 +35,9 @@ export function useChatHistory() {
     } finally {
       if (!controller.signal.aborted) setLoading(false);
     }
-  }, [merge]);
+  }, [merge, matchId]);
   useEffect(() => {
+    setMessages([]);
     void refresh();
     return () => request.current?.abort();
   }, [refresh]);

@@ -16,8 +16,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "db:generate": "pnpm --filter @krikbuzz/server db:generate",
-    "db:migrate": "pnpm --filter @krikbuzz/server db:migrate",
-    "db:seed": "pnpm --filter @krikbuzz/server db:seed"
+    "db:migrate": "pnpm --filter @krikbuzz/server db:migrate"
   },
   "devDependencies": {
     "prettier": "^3.6.0"

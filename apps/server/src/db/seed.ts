@@ -1,8 +1,6 @@
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { hash } from 'bcryptjs';
 import { env } from '../env.js';
-import { closeDatabase, db, type Database } from './client.js';
+import type { Database } from './client.js';
 import { matches, users } from './schema.js';
 
 const demoMatch = {
@@ -14,7 +12,7 @@ const demoMatch = {
   oversPerInnings: 10,
 } as const;
 
-// Demo-only credentials. These accounts are for local development and demos.
+// Test-only fixture accounts. These endpoints reject them outside NODE_ENV=test.
 export const DEMO_ADMIN_ACCOUNT = {
   email: 'admin@demo.krikbuzz',
   password: 'AdminPass123!',
@@ -32,6 +30,9 @@ export const DEMO_FAN_ACCOUNT = {
 export const DEMO_ACCOUNTS = [DEMO_ADMIN_ACCOUNT, DEMO_FAN_ACCOUNT] as const;
 
 export async function seedDemoMatch(database: Database): Promise<void> {
+  if (env.NODE_ENV !== 'test') {
+    throw new Error('Fixture seeding is restricted to test environments');
+  }
   await database
     .insert(matches)
     .values({
@@ -52,6 +53,9 @@ export async function seedDemoMatch(database: Database): Promise<void> {
 }
 
 export async function seedDemoUsers(database: Database): Promise<void> {
+  if (env.NODE_ENV !== 'test') {
+    throw new Error('Fixture seeding is restricted to test environments');
+  }
   for (const account of DEMO_ACCOUNTS) {
     const passwordHash = await hash(account.password, env.BCRYPT_ROUNDS);
 
@@ -71,22 +75,5 @@ export async function seedDemoUsers(database: Database): Promise<void> {
           passwordHash,
         },
       });
-  }
-}
-
-const isDirectRun =
-  process.argv[1] !== undefined && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
-
-if (isDirectRun) {
-  try {
-    await seedDemoMatch(db);
-    await seedDemoUsers(db);
-    console.log('[seed] demo match ready');
-    console.log('[seed] demo users ready');
-  } catch (error) {
-    console.error(`[seed] failed: ${error instanceof Error ? error.name : 'unknown'}`);
-    process.exitCode = 1;
-  } finally {
-    await closeDatabase();
   }
 }

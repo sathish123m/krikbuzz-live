@@ -1,12 +1,14 @@
+import { useMatchId } from '../api/match-context';
 import { useEffect, useRef, useState } from 'react';
 import { useChatHistory } from './useChatHistory';
 import { api, explain } from '../api/client';
 import type { Ball, Card, Commentary, Frame, Snapshot } from '../api/types';
 
-const path = '/matches/demo';
 export type Connection = 'Connected' | 'Reconnecting…' | 'Offline';
 
 export function useMatchRealtime() {
+  const matchId = useMatchId();
+  const path = `/matches/${encodeURIComponent(matchId)}`;
   const chat = useChatHistory();
   const { refresh: refreshChat, merge: mergeChat } = chat;
   const refreshSnapshot = useRef<() => void>(() => {});
@@ -124,7 +126,7 @@ export function useMatchRealtime() {
       }
       const url = new URL('/ws', location.href);
       url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      url.search = new URLSearchParams({ matchId: 'demo', afterSeq: String(cursor) }).toString();
+      url.search = new URLSearchParams({ matchId, afterSeq: String(cursor) }).toString();
       socket = new WebSocket(url);
       socket.onopen = () => {
         heartbeat = setInterval(() => {
@@ -206,7 +208,7 @@ export function useMatchRealtime() {
       window.removeEventListener('offline', offline);
       window.removeEventListener('online', online);
     };
-  }, [attempt, refreshChat, mergeChat]);
+  }, [attempt, refreshChat, mergeChat, path, matchId]);
   return {
     snapshot,
     card: card?.cycle === snapshot?.cycle ? card : undefined,

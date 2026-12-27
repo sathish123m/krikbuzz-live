@@ -16,8 +16,12 @@ import { createChatRouter } from './modules/chat/chat.routes.js';
 import { createMatchesRouter } from './modules/matches/matches.routes.js';
 import { createPredictionsRouter } from './modules/predictions/predictions.routes.js';
 import { createRealtimeHub, type RealtimeHub } from './realtime/hub.js';
+import type { LiveFeed } from './modules/live/live-feed.js';
+import { createLiveRouter } from './modules/live/live.routes.js';
+import { isHiddenFixtureId } from './legacy-fixtures.js';
 
 export interface CreateAppOptions {
+  liveFeed?: LiveFeed;
   readinessProbe?: () => Promise<boolean>;
   corsOrigin?: string;
   webDistDir?: string;
@@ -26,6 +30,7 @@ export interface CreateAppOptions {
   chatRouter?: Router;
   commentaryService?: CommentaryService;
   matchesRouter?: Router;
+  liveRouter?: Router;
   predictionsRouter?: Router;
   realtimeHub?: RealtimeHub;
 }
@@ -125,6 +130,21 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
   });
 
   app.use('/api/auth', options.authRouter ?? createAuthRouter());
+  app.use('/api/live', options.liveRouter ?? createLiveRouter({ liveFeed: options.liveFeed }));
+  app.use('/api/matches', (req, res, next) => {
+    const rawSegment = req.path.split('/')[1] ?? '';
+    let matchId = rawSegment;
+    try {
+      matchId = decodeURIComponent(rawSegment);
+    } catch {
+      // A malformed escape cannot match a real fixture identifier.
+    }
+    if (isHiddenFixtureId(matchId)) {
+      res.status(404).json(errorBody('NOT_FOUND', 'Not found', res.locals.requestId as string));
+      return;
+    }
+    next();
+  });
   app.use('/api/matches', options.predictionsRouter ?? createPredictionsRouter());
   app.use('/api/matches', options.chatRouter ?? createChatRouter({ realtimeHub }));
   app.use('/api/matches', options.analysisRouter ?? createAnalysisRouter({ commentaryService }));

@@ -7,6 +7,7 @@ import {
   type Response,
 } from 'express';
 import type { Database } from '../../db/client.js';
+import { env } from '../../env.js';
 import { sendError } from '../../http/errors.js';
 import { createRealtimeHub, type RealtimeHub } from '../../realtime/hub.js';
 import { createAuthService } from '../auth/auth.service.js';
@@ -149,22 +150,45 @@ export function createMatchesRouter(dependencies: MatchesRouterDependencies = {}
     }
   });
 
-  router.post('/:matchId/simulate', requireAuth, requireRole('admin'), async (req, res, next) => {
-    const rawBody: unknown = req.body === undefined ? {} : req.body;
-    const parsed = simulateBodySchema.safeParse(rawBody);
-
-    if (!parsed.success) {
-      sendError(res, 400, 'INVALID_BODY', 'Invalid request body');
-      return;
-    }
-
+  router.post('/:matchId/finish', requireAuth, requireRole('admin'), async (req, res, next) => {
     try {
-      const result = await simulationService.simulateMatch(getMatchId(req), parsed.data.count);
+      const matchId = getMatchId(req);
+      const result = await matchesService.completeMatch(matchId);
+      await settlementService.settleCompletedOvers(matchId);
       res.status(200).json(result);
     } catch (error) {
       handleServiceError(error, res, next);
     }
   });
+
+  router.post(
+    '/:matchId/simulate',
+    (_req, res, next) => {
+      if (env.NODE_ENV !== 'test') {
+        sendError(res, 404, 'NOT_FOUND', 'Not found');
+        return;
+      }
+      next();
+    },
+    requireAuth,
+    requireRole('admin'),
+    async (req, res, next) => {
+      const rawBody: unknown = req.body === undefined ? {} : req.body;
+      const parsed = simulateBodySchema.safeParse(rawBody);
+
+      if (!parsed.success) {
+        sendError(res, 400, 'INVALID_BODY', 'Invalid request body');
+        return;
+      }
+
+      try {
+        const result = await simulationService.simulateMatch(getMatchId(req), parsed.data.count);
+        res.status(200).json(result);
+      } catch (error) {
+        handleServiceError(error, res, next);
+      }
+    },
+  );
 
   return router;
 }

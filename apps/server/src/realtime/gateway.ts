@@ -3,6 +3,7 @@ import type { Duplex } from 'node:stream';
 import { and, asc, eq, gt } from 'drizzle-orm';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { db, type Database } from '../db/client.js';
+import { isHiddenFixtureId } from '../legacy-fixtures.js';
 import { balls, matches } from '../db/schema.js';
 import {
   ballSelection,
@@ -163,6 +164,10 @@ export function attachRealtimeGateway(
     }
 
     const { matchId, afterSeq } = parsedQuery.value;
+    if (isHiddenFixtureId(matchId)) {
+      sendErrorAndClose(socket, 'MATCH_NOT_FOUND', 'Match not found');
+      return;
+    }
 
     const initialize = async (): Promise<void> => {
       lastSent = afterSeq;

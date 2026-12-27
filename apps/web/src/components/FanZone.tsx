@@ -1,3 +1,4 @@
+import { useMatchId } from '../api/match-context';
 import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, explain } from '../api/client';
 import type { Ball, Leader, Prediction, Session, Snapshot } from '../api/types';
@@ -29,6 +30,7 @@ function FanContent({
   logout,
   refreshMatch,
 }: Props & { section: Section }) {
+  const matchId = useMatchId();
   const [mine, setMine] = useState(emptyList<Prediction>);
   const [leaders, setLeaders] = useState(emptyList<Leader>);
   const [revision, setRevision] = useState(0);
@@ -43,7 +45,10 @@ function FanContent({
     const controller = new AbortController();
     const { signal } = controller;
     setLeaders((current) => ({ ...current, loading: true, error: '' }));
-    void api<{ leaderboard: Leader[] }>('/matches/demo/leaderboard?limit=50', { signal })
+    void api<{ leaderboard: Leader[] }>(
+      `/matches/${encodeURIComponent(matchId)}/leaderboard?limit=50`,
+      { signal },
+    )
       .then((result) => {
         if (!signal.aborted) setLeaders({ items: result.leaderboard, loading: false, error: '' });
       })
@@ -53,10 +58,13 @@ function FanContent({
       });
     if (session) {
       setMine((current) => ({ ...current, loading: true, error: '' }));
-      void api<{ predictions: Prediction[] }>('/matches/demo/predictions/me', {
-        signal,
-        token: session.token,
-      })
+      void api<{ predictions: Prediction[] }>(
+        `/matches/${encodeURIComponent(matchId)}/predictions/me`,
+        {
+          signal,
+          token: session.token,
+        },
+      )
         .then((result) => {
           if (!signal.aborted) setMine({ items: result.predictions, loading: false, error: '' });
         })
@@ -67,7 +75,7 @@ function FanContent({
         });
     }
     return () => controller.abort();
-  }, [section, session, logout, snapshot.cycle, settledSeq, revision]);
+  }, [section, session, logout, snapshot.cycle, settledSeq, revision, matchId]);
   if (section === 'Leaders')
     return <Leaders data={leaders} userId={session?.user.id} retry={refresh} />;
   if (section === 'Predict')

@@ -1,3 +1,4 @@
+import { useMatchId } from '../api/match-context';
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, explain } from './client';
 
@@ -11,10 +12,11 @@ const messages: Record<string, string> = {
 };
 // One mutation at a time per form. An unmounted form cannot update the next session.
 export function useMatchAction(token: string | undefined, logout: () => void) {
+  const matchId = useMatchId();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const active = useRef<AbortController | null>(null);
-  useEffect(() => () => active.current?.abort(), [token]);
+  useEffect(() => () => active.current?.abort(), [token, matchId]);
   async function post<T>(
     path: string,
     body: object,
@@ -27,7 +29,7 @@ export function useMatchAction(token: string | undefined, logout: () => void) {
     setBusy(true);
     setNotice('');
     try {
-      const result = await api<T>(`/matches/demo/${path}`, {
+      const result = await api<T>(`/matches/${encodeURIComponent(matchId)}/${path}`, {
         token,
         body,
         signal: controller.signal,

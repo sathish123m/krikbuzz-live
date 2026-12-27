@@ -1,5 +1,7 @@
 # Local evidence
 
+> Historical record: this page documents the earlier deterministic fixture workflow used for load and concurrency evidence. The current setup uses real accounts and live data, the `demo` fixture is test-only hidden outside tests, and `pnpm db:seed` / simulation endpoints are disabled outside `NODE_ENV=test`. The commands below are kept as an archival record of that run.
+
 - [load-reconnect.json](load-reconnect.json) is the aggregate output of [`scripts/load-reconnect.mjs`](../../scripts/load-reconnect.mjs), not a hand-edited benchmark. It checks delivery order and convergence, not maximum throughput or production uptime.
 - [verification.md](verification.md) records the local checks, environment, measurements and post-run cleanup.
 

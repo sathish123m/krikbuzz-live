@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, gt, sql } from 'drizzle-orm';
 import { db, type Database } from '../../db/client.js';
 import { balls, matches } from '../../db/schema.js';
+import { isHiddenFixtureId } from '../../legacy-fixtures.js';
 import type { BallsListQuery, IngestBallInput, MatchReadQuery } from './matches.schema.js';
 import {
   buildCycleScorecard,
@@ -137,10 +138,14 @@ export interface MatchesService {
     input: IngestBallInput,
     options?: IngestBallOptions,
   ): Promise<BallDto>;
+  completeMatch(matchId: string): Promise<{ id: string; status: 'completed' }>;
 }
 
 export function createMatchesService(database: Database = db): MatchesService {
   async function getMatchOrThrow(matchId: string): Promise<MatchSummary> {
+    if (isHiddenFixtureId(matchId)) {
+      throw new MatchesServiceError(404, 'MATCH_NOT_FOUND', 'Match not found');
+    }
     const [match] = await database
       .select(matchSelection)
       .from(matches)
@@ -250,6 +255,9 @@ export function createMatchesService(database: Database = db): MatchesService {
       input: IngestBallInput,
       options: IngestBallOptions = {},
     ): Promise<BallDto> {
+      if (isHiddenFixtureId(matchId)) {
+        throw new MatchesServiceError(404, 'MATCH_NOT_FOUND', 'Match not found');
+      }
       return database.transaction(async (tx) => {
         const [lockedMatch] = await tx
           .select({
@@ -327,6 +335,32 @@ export function createMatchesService(database: Database = db): MatchesService {
 
         return toBallDto(inserted);
       });
+    },
+
+    async completeMatch(matchId: string): Promise<{ id: string; status: 'completed' }> {
+      if (isHiddenFixtureId(matchId)) {
+        throw new MatchesServiceError(404, 'MATCH_NOT_FOUND', 'Match not found');
+      }
+      const [updated] = await database
+        .update(matches)
+        .set({ status: 'completed' })
+        .where(and(eq(matches.id, matchId), sql`${matches.status} <> 'completed'`))
+        .returning({ id: matches.id, status: matches.status });
+
+      if (updated) {
+        return { id: updated.id, status: 'completed' };
+      }
+
+      const [existing] = await database
+        .select({ id: matches.id, status: matches.status })
+        .from(matches)
+        .where(eq(matches.id, matchId))
+        .limit(1);
+
+      if (!existing) {
+        throw new MatchesServiceError(404, 'MATCH_NOT_FOUND', 'Match not found');
+      }
+      throw new MatchesServiceError(409, 'MATCH_COMPLETED', 'Match is already completed');
     },
   };
 }
