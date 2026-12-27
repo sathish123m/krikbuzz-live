@@ -1996,7 +1996,7 @@ describe('ask-the-match API', () => {
     expect(complete).toHaveBeenCalledTimes(4);
   });
 
-  it('uses default per-service rate limits of five questions per ten seconds', async () => {
+  it('shares the five-question sliding window across service instances', async () => {
     const complete = vi.fn<AiProvider['complete']>(async () => ({
       ok: true,
       text: 'A grounded answer.',
@@ -2031,7 +2031,7 @@ describe('ask-the-match API', () => {
       analysisRouter: createAnalysisRouter({ database: db, askService: secondService }),
     });
     const secondFan = await loginAs(secondApp, DEMO_FAN_ACCOUNT);
-    await submitAsk(secondApp, secondFan.token, { question: 'What is the score?' }).expect(200);
+    await submitAsk(secondApp, secondFan.token, { question: 'What is the score?' }).expect(429);
   });
 });
 

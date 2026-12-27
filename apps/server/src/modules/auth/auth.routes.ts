@@ -2,10 +2,8 @@ import { Router, type RequestHandler } from 'express';
 import { loginSchema, signupSchema } from './auth.schema.js';
 import { AuthServiceError, createAuthService, type AuthService } from './auth.service.js';
 import { createRequireAuth, getAuthUser } from './auth.middleware.js';
-import {
-  createSlidingWindowRateLimiter,
-  type SlidingWindowRateLimiter,
-} from '../../http/rate-limit.js';
+import { createPostgresRateLimiter } from '../../http/postgres-rate-limit.js';
+import type { SlidingWindowRateLimiter } from '../../http/rate-limit.js';
 import { sendError } from '../../http/errors.js';
 
 export interface AuthRouterDependencies {
@@ -19,9 +17,11 @@ export function createAuthRouter(dependencies: AuthRouterDependencies = {}): Rou
   const authService = dependencies.authService ?? createAuthService();
   const requireAuth = dependencies.requireAuth ?? createRequireAuth(authService);
   const loginRateLimiter =
-    dependencies.loginRateLimiter ?? createSlidingWindowRateLimiter({ max: 10, windowMs: 60_000 });
+    dependencies.loginRateLimiter ??
+    createPostgresRateLimiter('login', { max: 10, windowMs: 60_000 });
   const signupRateLimiter =
-    dependencies.signupRateLimiter ?? createSlidingWindowRateLimiter({ max: 5, windowMs: 60_000 });
+    dependencies.signupRateLimiter ??
+    createPostgresRateLimiter('signup', { max: 5, windowMs: 60_000 });
   const router = Router();
 
   router.post('/signup', async (req, res, next) => {
@@ -32,12 +32,7 @@ export function createAuthRouter(dependencies: AuthRouterDependencies = {}): Rou
       return;
     }
 
-    const key = `${req.ip ?? 'unknown'}:signup:${parsed.data.email}`;
-    const ipKey = `${req.ip ?? 'unknown'}:signup-ip`;
-    const emailLimit = signupRateLimiter.consume(key);
-    const ipLimit = signupRateLimiter.consume(ipKey);
-    const signupLimit =
-      emailLimit.allowed && ipLimit.allowed ? emailLimit : !ipLimit.allowed ? ipLimit : emailLimit;
+    const signupLimit = await signupRateLimiter.consume(req.ip ?? 'unknown');
     if (!signupLimit.allowed) {
       res.setHeader('Retry-After', String(signupLimit.retryAfterSeconds));
       sendError(res, 429, 'RATE_LIMITED', 'Too many signup attempts');
@@ -65,7 +60,7 @@ export function createAuthRouter(dependencies: AuthRouterDependencies = {}): Rou
     }
 
     const key = `${req.ip ?? 'unknown'}:${parsed.data.email}`;
-    const loginLimit = loginRateLimiter.consume(key);
+    const loginLimit = await loginRateLimiter.consume(key);
     if (!loginLimit.allowed) {
       res.setHeader('Retry-After', String(loginLimit.retryAfterSeconds));
       sendError(res, 429, 'RATE_LIMITED', 'Too many login attempts');

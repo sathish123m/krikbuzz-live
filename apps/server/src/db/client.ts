@@ -23,7 +23,8 @@ pool.on('error', (error) => {
 
 export async function checkDatabase(): Promise<boolean> {
   try {
-    await pool.query('SELECT 1');
+    // An unmigrated deployment must not report ready and then fail protected writes.
+    await pool.query('SELECT bucket, expires_at FROM rate_limit_attempts LIMIT 0');
     return true;
   } catch {
     return false;

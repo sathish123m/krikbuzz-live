@@ -25,3 +25,14 @@ Revision `a50d937`. Follow-up to the [first limits report](./limits-2026-12-27.m
 - Live health/readiness both returned 200 after the tests. The previously reported `/favicon.ico` and `/manifest.webmanifest` HTML fallback was still present. Earlier CORS and dependency findings are in the linked report.
 
 All three test databases and service processes were scoped to these runs. No production scores, users or predictions were changed. These short tests do not measure multi-hour leaks, multi-region behavior, a production database outage, or a sustained public-site breaking point.
+
+## Follow-up: shared state and recovery
+
+- A fresh database migrated through `0002_durable_rate_limits`. In the PostgreSQL concurrency test, 12 simultaneous attempts across separately constructed limiters admitted exactly three with a quota of three. A new limiter observed the remaining cooldown; expiry restored admission.
+- Two independent production-mode Node processes used the same disposable database and PostgreSQL event channel. With the socket connected to B and the authenticated HTTP requests sent to A, B delivered one chat message, sequences 1–3 and three commentary frames. B remained ready during graceful shutdown of A. Restarted A replayed precisely sequences 2 and 3 for a client resuming after sequence 1.
+- The deployed read-only CORS check returned no allow-origin header for localhost or an unrelated origin; readiness returned `200`. The same-origin SPA does not require cross-origin permission.
+- Replica handoff on one host is not regional failover. The local migration and process tests do not migrate the live database or change Render settings.
+- On a 240-delivery fixture, Chromium displayed sequence 240 and all 240 commentary rows. All 128, 256 and 512 clients in three successive reconnect bursts received complete ordered replays. Login returned 429 on the sibling and after restarting the original process; Ask returned labeled fallback in 19 ms with an unavailable local provider.
+- Before public-read batching, a three-minute mixed workload at 150/s completed 27,000 checks without drops. Sampled server RSS ranged from 71–112 MiB during steady load and reached 166 MiB during the subsequent burst. This does not rule out a long-duration leak.
+- At 1,800 requested mixed reads/s for 12 seconds with the same 180-VU cap, the unbatched run dropped 6,461 iterations; after grouping identical public reads for up to 8 ms **before** querying, it dropped 142 (~0.66%). All 21,459 issued requests passed, p95 16.7 ms, and readiness remained healthy. The tradeoff is additional wait on isolated reads: the post-change 150/s control had p95 14.6 ms. This comparison measures local capacity, not a production SLA.
+- Local ZAP passive baseline: 66 passed, zero failures, two warnings (cacheable content and modern web application). It was not a full active scan.

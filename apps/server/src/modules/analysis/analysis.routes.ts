@@ -1,3 +1,4 @@
+import { batchPublicRead } from '../../http/public-read.js';
 import {
   Router,
   type NextFunction,
@@ -46,6 +47,8 @@ export function createAnalysisRouter(dependencies: AnalysisRouterDependencies = 
     dependencies.requireAuth ?? createRequireAuth(createAuthService(dependencies.database));
   const router = Router();
 
+  const listCommentary = batchPublicRead(commentaryService.listCommentary.bind(commentaryService));
+
   router.get('/:matchId/commentary', async (req, res, next) => {
     const parsed = commentaryListQuerySchema.safeParse(req.query);
 
@@ -55,7 +58,7 @@ export function createAnalysisRouter(dependencies: AnalysisRouterDependencies = 
     }
 
     try {
-      const result = await commentaryService.listCommentary(getMatchId(req), parsed.data);
+      const result = await listCommentary(getMatchId(req), parsed.data);
       res.status(200).json(result);
     } catch (error) {
       handleServiceError(error, res, next);

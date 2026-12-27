@@ -2,10 +2,8 @@ import { createAiProvider, type AiProvider, type AiProvenance } from '../../ai/a
 import { isGroundedInFactSheet, normalizeGeneratedText } from '../../ai/grounding.js';
 import { db, type Database } from '../../db/client.js';
 import { env } from '../../env.js';
-import {
-  createSlidingWindowRateLimiter,
-  type SlidingWindowRateLimiter,
-} from '../../http/rate-limit.js';
+import { createPostgresRateLimiter } from '../../http/postgres-rate-limit.js';
+import type { SlidingWindowRateLimiter } from '../../http/rate-limit.js';
 import type { AuthUser } from '../auth/auth.service.js';
 import { AnalysisServiceError } from './analysis.errors.js';
 import { battingTeamForInnings, buildMatchFactSheet, type MatchFactSheet } from './fact-sheet.js';
@@ -159,10 +157,14 @@ export function createAskService(options: AskServiceOptions = {}): AskService {
   const aiProvider = options.aiProvider ?? defaultAiProvider();
   const rateLimiter =
     options.rateLimiter ??
-    createSlidingWindowRateLimiter({
-      max: DEFAULT_RATE_LIMIT_MAX,
-      windowMs: DEFAULT_RATE_LIMIT_WINDOW_MS,
-    });
+    createPostgresRateLimiter(
+      'ask',
+      {
+        max: DEFAULT_RATE_LIMIT_MAX,
+        windowMs: DEFAULT_RATE_LIMIT_WINDOW_MS,
+      },
+      database,
+    );
 
   function deterministicResult(
     matchId: string,
@@ -180,7 +182,7 @@ export function createAskService(options: AskServiceOptions = {}): AskService {
     async ask(matchId: string, user: Pick<AuthUser, 'id'>, question: string): Promise<AskResult> {
       const factSheet = await buildMatchFactSheet(database, matchId);
 
-      const rateLimit = rateLimiter.consume(user.id);
+      const rateLimit = await rateLimiter.consume(user.id);
       if (!rateLimit.allowed) {
         throw new AnalysisServiceError(
           429,

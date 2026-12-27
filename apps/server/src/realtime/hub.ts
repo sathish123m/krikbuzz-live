@@ -21,7 +21,7 @@ export interface RealtimeHub {
   publishBall(matchId: string, ball: BallDto): void;
   publishChat(matchId: string, message: ChatMessageDto): void;
   publishCommentary(matchId: string, commentary: CommentaryDto): void;
-  close(): void;
+  close(): void | Promise<void>;
 }
 
 interface Subscriber {
