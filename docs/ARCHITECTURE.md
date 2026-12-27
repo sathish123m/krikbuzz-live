@@ -15,7 +15,7 @@ flowchart LR
 
 ## HTTP flows
 
-Paths below are relative to `/api`; `M` means `/matches/:matchId` for a locally scored club match. Errors have `{error, code, requestId}`. Protected endpoints take a bearer JWT in the HTTP header.
+Paths below are relative to `/api`; `M` means `/matches/:matchId` for either a locally scored club match or a persisted provider fixture. Errors have `{error, code, requestId}`. Protected endpoints take a bearer JWT in the HTTP header. Endpoint paths and WebSocket frame names are part of the public contract and are kept stable.
 
 | Method and path                                         | Access                                 | Result or effect                                                                                                                     |
 | ------------------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
@@ -38,18 +38,127 @@ For a ball write: authenticate and check admin role → validate body → match 
 
 `modules/live/live-feed.ts` polls Sportmonks Cricket `GET https://cricket.sportmonks.com/api/v2.0/livescores` server-side every 30 seconds when `SPORTMONKS_API_TOKEN` is configured (token stays in the outbound query string on the server and is never sent to browsers). It validates the payload, keeps only fixtures marked live whose status is not terminal, and maps team innings into the `LiveFixture` contract. A changed status or innings signature appends a confirmed **score feed** line; when an AI provider is configured, a bounded completion based on that fact sheet may replace the newest line and mark it **AI commentary**. An ungrounded, failed or superseded generation leaves the score-feed line intact. Provider failures keep the last confirmed snapshot and set the feed state to `unavailable`; no provider token leaves it `unconfigured`. These are official scoreboard snapshots, not delivery-level events. Locally scored club matches use the persisted ball ledger and WebSocket path described below; the legacy `demo` fixture is hidden from REST and WebSocket outside tests.
 
-[`db/schema.ts`](../apps/server/src/db/schema.ts) defines `users` (hashed passwords, role, unique email), `matches` (teams, overs limit, status, current innings), `balls` (delivery facts), `predictions` (bucket and nullable points), `over_settlements` (winning bucket for one over), and `chat_messages` (accepted user/match text). Commentary uses an in-memory cache backed by deterministic reconstruction, not a new table.
+## Data model
+
+[`db/schema.ts`](../apps/server/src/db/schema.ts) and [`drizzle/`](../apps/server/drizzle/) define the PostgreSQL schema. Every match- or user-owned row cascades on delete, and database checks/unique constraints back-stop application invariants.
+
+```mermaid
+erDiagram
+  users ||--o{ predictions : submits
+  users ||--o{ chat_messages : posts
+  matches ||--o{ balls : contains
+  matches ||--o{ predictions : receives
+  matches ||--o{ over_settlements : settles
+  matches ||--o{ chat_messages : hosts
+  users {
+    uuid id PK
+    varchar email UK
+    text password_hash
+    varchar name
+    enum role
+    timestamptz created_at
+  }
+  matches {
+    varchar id PK
+    varchar title
+    varchar venue
+    varchar home_team
+    varchar away_team
+    integer overs_per_innings
+    enum status
+    integer current_innings
+    enum source
+    varchar competition
+    varchar status_label
+    jsonb official_score
+    timestamptz created_at
+  }
+  balls {
+    bigserial id PK
+    varchar match_id FK
+    integer seq
+    integer cycle
+    integer innings
+    integer over
+    integer ball_in_over
+    varchar batter
+    varchar bowler
+    integer runs_off_bat
+    integer extra_runs
+    boolean is_legal
+    boolean is_wicket
+    varchar dismissed_batter
+    varchar dismissal_type
+    text commentary
+    integer provider_ball_id
+    timestamptz created_at
+  }
+  predictions {
+    uuid id PK
+    uuid user_id FK
+    varchar match_id FK
+    integer cycle
+    integer innings
+    integer over
+    enum bucket
+    integer points
+    timestamptz created_at
+  }
+  over_settlements {
+    bigserial id PK
+    varchar match_id FK
+    integer cycle
+    integer innings
+    integer over
+    integer runs
+    enum bucket
+    timestamptz settled_at
+  }
+  chat_messages {
+    uuid id PK
+    varchar match_id FK
+    uuid user_id FK
+    varchar text
+    timestamptz created_at
+  }
+  rate_limit_attempts {
+    text bucket
+    timestamptz expires_at
+  }
+```
+
+- `users`: hashed passwords, unique normalized email and a `fan`/`admin` role reloaded from the database on every protected request.
+- `matches`: local club or provider fixture metadata, `source`, optional `official_score` JSON snapshot (provider innings), status and current innings.
+- `balls`: persisted delivery ledger for club and provider matches. `(match_id, seq)` is unique and monotonic; `(match_id, provider_ball_id)` deduplicates provider sync. Indexed by match/cycle/innings/over and batter.
+- `predictions`: one pick per user/match/cycle/innings/over with bucket `0-5`, `6-10` or `11+`; `points` is filled exactly once by settlement.
+- `over_settlements`: one immutable winning-bucket row per match/cycle/innings/over, gating idempotent point updates.
+- `chat_messages`: accepted moderated chat text with match and author references.
+- `rate_limit_attempts`: expiring sliding-window rows for login/signup/Ask/chat limits.
+
+Generated commentary is cached in memory for the live process and reconstructed deterministically from persisted `balls` when needed; it is not a new table. Provider fixture status and official innings are refreshed into `matches.official_score` on sync.
+
+## Trade-offs
+
+| Choice                                                                | Benefit                                                                                        | Cost accepted                                                                                                                                         |
+| --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| One Node service serves SPA, API and WebSocket                        | One origin and one deploy; hub shares transactions with ingest                                 | Process-local sockets, commentary cache and AI queue reset on restart; multi-replica live fan-out uses PostgreSQL LISTEN/NOTIFY                       |
+| PostgreSQL as source of truth, provider snapshots for external scores | Durable public facts and exact-once settlement; provider score never depends on generated text | Provider ball detail depends on Sportmonks subscription/coverage; unavailable detail leaves official innings totals with partial/empty delivery views |
+| Optional OpenAI-compatible AI with deterministic fallbacks            | App remains useful without a key; AI latency never blocks scoring/realtime                     | Best-effort generated text; numeric grounding limits invented numbers but not every semantic error                                                    |
+| Gemini default with automatic model fallback/cooldown                 | Deployed AI recovers from quota/model errors without hammering provider                        | First request after a quota change can still try a limited model before cooling down; operators should monitor `/api/live` diagnostics                |
+| Server-side Sportmonks polling                                        | Keeps token off clients and normalizes payloads                                                | Coverage depends on provider plan; polling interval bounds update freshness                                                                           |
+| In-memory commentary cache + deterministic reconstruction             | No extra write path and history can be rebuilt from deliveries                                 | New process has no AI cache until regenerate/reconstruct; historical replies may be deterministic fallback                                            |
+| Test-only deterministic simulation/accounts                           | Reproducible integration tests and load evidence                                               | Production excludes simulator routes, legacy fixture and shared demo accounts; local setup requires real signup or DB role promotion                  |
 
 ## WebSocket handoff
 
-1. Client opens `/ws?matchId=<club-match-id>&afterSeq=N` over WS/WSS. `N` is a match-wide exclusive cursor; first connection uses zero. Invalid query, hidden legacy fixture IDs or unknown matches yield `{type:"error",code,message}` and close code 1008.
+1. Client opens `/ws?matchId=<match-id>&afterSeq=N` over WS/WSS for a club or provider match. `N` is a match-wide exclusive cursor; first connection uses zero. Invalid query, hidden legacy fixture IDs or unknown matches yield `{type:"error",code,message}` and close code 1008.
 2. The [gateway](../apps/server/src/realtime/gateway.ts) verifies the match, subscribes **inactive**, reads persisted `seq > N` in ascending order, and emits one `{type:"ball",ball}` per row. Live events during this read are buffered.
 3. Gateway emits `{type:"ready",matchId,lastSeq}` and activates the [hub subscription](../apps/server/src/realtime/hub.ts). Buffered balls are sorted and filtered against the delivered high-water mark, then buffered chat and commentary are flushed. New `{type:"chat",message}` and `{type:"commentary",commentary}` frames are live notifications only. A client `{type:"ping"}` gets `{type:"pong"}`.
 4. The [web hook](../apps/web/src/realtime/useMatchRealtime.ts) reconnects with backoff from the last contiguous delivery. The stream isn't cycle-filtered: views select the snapshot cycle. On ready, refresh REST snapshots and paginate history; merge chat by ID and commentary by `seq` without downgrading AI entries. Ball bursts schedule single-flight snapshot refreshes without resetting the pending timer.
 
 ## Invariants and executable checks
 
-The module paths below are under [`apps/server/src/modules`](../apps/server/src/modules); quoted test titles are from [`apps/server/tests`](../apps/server/tests).
+The module paths below are under [`apps/server/src/modules`](../apps/server/src/modules); quoted test titles are from [`apps/server/tests`](../apps/server/tests). Provider sync uses the same gateway/hub path for persisted provider balls and commentary, and provider matches reject local ball/finish mutations with `PROVIDER_MATCH`.
 
 | ID  | Guarantee and enforcement                                                                                                                                                                                                                                                                                                                                                                                 | Representative checks                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

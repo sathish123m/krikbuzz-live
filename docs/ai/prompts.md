@@ -17,6 +17,7 @@ These are paraphrased ticket briefs given to implementation agents. Each accepta
 - **Ticket 9 — mobile-first UI:** Read the routes and DTOs first. Add Match, Scorecard, Commentary and Ask; restore auth sessions, use one reconnecting socket and debounce score refreshes. Preserve backend behavior and add no new dependencies.
 - **Ticket 10 — Fan Zone and Admin Ops:** Add moderated chat, over predictions, the leaderboard and role-gated simulation/manual entry. Test at 360 px and desktop against a local server, then restore seeded state. Keep controls usable and keep the API authoritative for authorization.
 - **Ticket 11 — evidence:** Document architecture, decisions, deployment and AI boundaries. Exercise 50 clients with 36 simulated balls, force replay from the baseline, compare REST facts and publish aggregate results. Add a scheduled health check without contacting production during verification.
+- **Ticket 12 — production hardening:** Persist provider fixtures and deliveries so provider matches work through the same match centre flows, overlay official innings totals on computed scorecard detail, add Gemini model fallback/cooldown and sanitized diagnostics for quota errors, and complete submission docs (test logins, feature status, data model, trade-offs) without changing required endpoints or WebSocket frame names.
 
 ## Runtime model instructions
 
