@@ -101,7 +101,7 @@ export function generateMatchScript(match: SimulationMatchInput): SimulationBall
   const cycle = match.cycle ?? 1;
   const oversPerInnings = match.oversPerInnings;
   const maxLegalBalls = oversPerInnings * 6;
-  const rng = createPrng(hashString(`krikbuzz-match-simulation-v1:${match.id}`));
+  const rng = createPrng(hashString(`krikbuzz-match-simulation-v1:${match.id}:${cycle}`));
   const home = rosterFor(match.homeTeam);
   const away = rosterFor(match.awayTeam);
   const script: SimulationBallInput[] = [];

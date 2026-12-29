@@ -49,8 +49,17 @@ export interface SimulateMatchResult {
   completed: boolean;
 }
 
+export interface SimulateMatchOptions {
+  cycle?: number;
+  useAiForCommentary?: (ball: BallDto) => boolean;
+}
+
 export interface SimulationService {
-  simulateMatch(matchId: string, count: number): Promise<SimulateMatchResult>;
+  simulateMatch(
+    matchId: string,
+    count: number,
+    options?: SimulateMatchOptions,
+  ): Promise<SimulateMatchResult>;
 }
 
 export interface SimulationServiceDependencies {
@@ -80,7 +89,11 @@ export function createSimulationService(
     return match;
   }
 
-  async function advance(matchId: string, count: number): Promise<SimulateMatchResult> {
+  async function advance(
+    matchId: string,
+    count: number,
+    options: SimulateMatchOptions = {},
+  ): Promise<SimulateMatchResult> {
     const match = await getMatchSummary(matchId);
 
     if (!match) {
@@ -102,8 +115,9 @@ export function createSimulationService(
       .groupBy(balls.cycle)
       .orderBy(desc(balls.cycle))
       .limit(1);
-    const latestCycle = position?.cycle ?? 1;
-    const existingCount = position?.count ?? 0;
+    const latestCycle = options.cycle ?? position?.cycle ?? 1;
+    const existingCount =
+      position?.cycle === latestCycle && options.cycle === undefined ? position.count : 0;
 
     const script = generateMatchScript({ ...match, cycle: latestCycle });
     const selected = script.slice(existingCount, existingCount + count);
@@ -125,7 +139,9 @@ export function createSimulationService(
       await settlementService.settleCompletedOvers(matchId);
       realtimeHub.publishBall(matchId, ball);
       try {
-        commentaryService.onBallCommitted(matchId, ball);
+        commentaryService.onBallCommitted(matchId, ball, {
+          useAi: options.useAiForCommentary?.(ball) ?? true,
+        });
       } catch {
         // Commentary must never break simulation or ball publishing.
       }
@@ -145,7 +161,7 @@ export function createSimulationService(
   }
   const running = new Set<string>();
   return {
-    async simulateMatch(matchId, count) {
+    async simulateMatch(matchId, count, options = {}) {
       if (running.has(matchId)) {
         throw new SimulationServiceError(
           409,
@@ -155,7 +171,7 @@ export function createSimulationService(
       }
       running.add(matchId);
       try {
-        return await advance(matchId, count);
+        return await advance(matchId, count, options);
       } finally {
         running.delete(matchId);
       }

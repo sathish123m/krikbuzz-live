@@ -39,17 +39,24 @@ export function createLiveRouter(dependencies: LiveRouterDependencies = {}): Rou
           and(
             eq(matches.status, 'live'),
             eq(matches.source, 'club'),
+            eq(matches.isDemo, false),
             ne(matches.id, LEGACY_FIXTURE_ID),
           ),
         )
         .orderBy(matches.id);
+      const [demo] = await database
+        .select({ id: matches.id, title: matches.title })
+        .from(matches)
+        .where(eq(matches.isDemo, true))
+        .orderBy(matches.id)
+        .limit(1);
       const feed = dependencies.liveFeed?.snapshot() ?? {
         feed: 'unconfigured' as const,
         checkedAt: null,
         fixtures: [],
         ai: emptyLiveAiDiagnostics(dependencies.aiProvider),
       };
-      res.status(200).json({ ...feed, local });
+      res.status(200).json({ ...feed, local, ...(demo ? { demo } : {}) });
     } catch (error) {
       next(error);
     }

@@ -23,6 +23,7 @@ export interface MatchFacts {
   source: 'club' | 'provider';
   competition: string;
   statusLabel: string;
+  isDemo: boolean;
   officialScore: OfficialScoreSnapshot | null;
 }
 
@@ -87,6 +88,7 @@ const matchSelection = {
   source: matches.source,
   competition: matches.competition,
   statusLabel: matches.statusLabel,
+  isDemo: matches.isDemo,
   officialScore: matches.officialScore,
 } as const;
 
@@ -101,6 +103,7 @@ function toMatchFacts(row: {
   source: 'club' | 'provider';
   competition: string;
   statusLabel: string;
+  isDemo: boolean;
   officialScore: OfficialScoreSnapshot | null;
 }): MatchFacts {
   return {
@@ -114,6 +117,7 @@ function toMatchFacts(row: {
     source: row.source,
     competition: row.competition,
     statusLabel: row.statusLabel,
+    isDemo: row.isDemo,
     officialScore: row.officialScore,
   };
 }
@@ -155,6 +159,9 @@ function baseMatchFactLines(match: MatchFacts): string[] {
     `Teams: ${match.homeTeam} against ${match.awayTeam}.`,
     `Overs per innings: ${match.oversPerInnings}.`,
   ];
+  if (match.isDemo) {
+    lines.push('Data source: simulated demo match, not a real cricket fixture.');
+  }
   if (match.source === 'provider') {
     lines.push('Data source: official live cricket score feed.');
     if (match.competition) lines.push(`Competition: ${match.competition}.`);

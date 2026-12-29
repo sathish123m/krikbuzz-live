@@ -46,6 +46,8 @@ export interface LiveDirectory {
   checkedAt: string | null;
   fixtures: LiveFixture[];
   local: { id: string; title: string }[];
+  /** Explicitly labelled simulated match; never part of real fixtures or local. */
+  demo?: { id: string; title: string };
   ai: LiveAiDiagnostics;
   providerSync?: ProviderSyncDiagnostics;
 }

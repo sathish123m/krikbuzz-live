@@ -180,7 +180,12 @@ export function useMatchRealtime() {
           schedule(true, 0);
         } else if (frame.type === 'ball') {
           if (frame.ball.seq > cursor + 1) {
-            socket?.close();
+            // The demo loop prunes old cycles; jump to the retained ledger and
+            // restore the authoritative snapshot/history with a full catch-up.
+            cursor = frame.ball.seq;
+            deliveries.set(frame.ball.seq, frame.ball);
+            paintFeeds();
+            schedule(true);
             return;
           }
           cursor = Math.max(cursor, frame.ball.seq);

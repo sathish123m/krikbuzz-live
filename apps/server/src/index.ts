@@ -10,6 +10,7 @@ import { createCommentaryService } from './modules/analysis/commentary.service.j
 import { createLiveFeed } from './modules/live/live-feed.js';
 import { createProviderSync } from './modules/live/provider-sync.js';
 import { createSettlementService } from './modules/predictions/settlement.service.js';
+import { createDemoMatchLoop } from './modules/simulation/demo-match.js';
 import { attachRealtimeGateway } from './realtime/gateway.js';
 import { createRealtimeHub } from './realtime/hub.js';
 import { createPostgresHub } from './realtime/postgres-hub.js';
@@ -58,6 +59,19 @@ const liveFeed = createLiveFeed(env.SPORTMONKS_API_TOKEN, aiProvider, fetch, {
   sync: providerSync,
 });
 liveFeed.start();
+const demoMatchLoop = createDemoMatchLoop({ realtimeHub, commentaryService });
+try {
+  await demoMatchLoop.ensureMatch();
+} catch (error) {
+  console.error(
+    JSON.stringify({
+      level: 'error',
+      event: 'demo_match_ensure_failed',
+      errorName: error instanceof Error ? error.name : typeof error,
+    }),
+  );
+}
+demoMatchLoop.start();
 const app = createApp({
   aiProvider,
   commentaryService,
@@ -79,6 +93,7 @@ function shutdown(signal: NodeJS.Signals | 'realtime_disconnected'): void {
     return;
   }
   shuttingDown = true;
+  const demoStopped = demoMatchLoop.stop();
   liveFeed.stop();
 
   const forceExit = setTimeout(() => {
@@ -92,7 +107,7 @@ function shutdown(signal: NodeJS.Signals | 'realtime_disconnected'): void {
       server.closeIdleConnections();
     });
     try {
-      await Promise.all([drained, realtimeGateway.close()]);
+      await Promise.all([drained, realtimeGateway.close(), demoStopped]);
       await realtimeHub.close();
       await closeDatabase();
       clearTimeout(forceExit);

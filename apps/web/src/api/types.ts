@@ -20,6 +20,7 @@ export interface Match {
   source: 'club' | 'provider';
   competition: string;
   statusLabel: string;
+  isDemo?: true;
 }
 export interface Score {
   innings: number;

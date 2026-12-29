@@ -123,14 +123,22 @@ export default function App() {
     };
   }, [revision]);
 
-  const options = [...(directory?.fixtures ?? []), ...(directory?.local ?? [])];
+  const demoEntry = directory?.demo;
+  const options = [
+    ...(directory?.fixtures ?? []),
+    ...(directory?.local ?? []),
+    ...(demoEntry ? [demoEntry] : []),
+  ];
   const selectedEntry = options.find((option) => option.id === selection);
-  const local = selectedEntry
-    ? directory?.local.find((item) => item.id === selectedEntry.id)
-    : undefined;
-  const external = local
-    ? undefined
-    : (directory?.fixtures.find((item) => item.id === selection) ?? directory?.fixtures[0]);
+  const demoSelected = demoEntry !== undefined && selectedEntry?.id === demoEntry.id;
+  const local =
+    selectedEntry && !demoSelected
+      ? directory?.local.find((item) => item.id === selectedEntry.id)
+      : undefined;
+  const external =
+    demoSelected || local
+      ? undefined
+      : (directory?.fixtures.find((item) => item.id === selection) ?? directory?.fixtures[0]);
   const selectValue = selectedEntry?.id ?? external?.id ?? '';
 
   function created(match: { id: string; title: string }) {
@@ -200,8 +208,22 @@ export default function App() {
                     ))}
                   </optgroup>
                 ) : null}
+                {demoEntry ? (
+                  <optgroup label="Demo simulation (not real cricket)">
+                    <option value={demoEntry.id}>{demoEntry.title}</option>
+                  </optgroup>
+                ) : null}
               </select>
             </label>
+          )}
+          {demoEntry && !demoSelected && (
+            <button
+              type="button"
+              className="min-h-11 rounded-lg border border-gold/50 px-3 py-2 text-sm font-semibold text-gold"
+              onClick={() => select(demoEntry.id)}
+            >
+              Demo match
+            </button>
           )}
           <div className="ml-auto flex items-center gap-2">
             {auth.session && (
@@ -236,6 +258,16 @@ export default function App() {
             key={local.id}
             auth={auth}
             signin={() => setDialog(true)}
+            onMatchFinished={() => refresh((value) => value + 1)}
+          />
+        </MatchContext.Provider>
+      ) : demoSelected && demoEntry ? (
+        <MatchContext.Provider value={demoEntry.id}>
+          <ClubCentre
+            key={demoEntry.id}
+            auth={auth}
+            signin={() => setDialog(true)}
+            demo
             onMatchFinished={() => refresh((value) => value + 1)}
           />
         </MatchContext.Provider>
@@ -332,6 +364,23 @@ export default function App() {
                     Open {match.title}
                   </button>
                 ))}
+              </div>
+            </section>
+          )}
+          {demoEntry && (
+            <section className={`${panel} border-dashed border-gold/50`}>
+              <p className={eyebrow}>Demo simulation</p>
+              <h2 className="mt-1 text-xl font-bold">Demo match — simulated, not live</h2>
+              <p className="mt-2 text-sm text-muted">
+                A clearly labelled simulated match that loops automatically for product evaluation.
+                It is separate from real fixtures and never appears as a live match. Chat,
+                predictions, Ask, commentary, scorecard and realtime updates all work on it using
+                simulated deliveries.
+              </p>
+              <div className="mt-3">
+                <button className={secondary} onClick={() => select(demoEntry.id)}>
+                  Open {demoEntry.title}
+                </button>
               </div>
             </section>
           )}

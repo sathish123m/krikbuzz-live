@@ -68,6 +68,7 @@ export const matches = pgTable(
     source: matchSourceEnum('source').notNull().default('club'),
     competition: varchar('competition', { length: 120 }).notNull().default(''),
     statusLabel: varchar('status_label', { length: 80 }).notNull().default(''),
+    isDemo: boolean('is_demo').notNull().default(false),
     officialScore: jsonb('official_score').$type<OfficialScoreSnapshot | null>(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },

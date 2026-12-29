@@ -16,15 +16,18 @@ export function ClubCentre({
   signin,
   onMatchFinished,
   providerFixture,
+  demo,
 }: {
   auth: ReturnType<typeof useSession>;
   signin: () => void;
   onMatchFinished?: () => void;
   providerFixture?: LiveFixture;
+  demo?: boolean;
 }) {
   const [tab, setTab] = useState(currentTab);
   const live = useMatchRealtime();
   const { snapshot, card, entries, balls } = live;
+  const isDemo = demo || snapshot?.match.isDemo === true;
   const isProvider = providerFixture !== undefined || snapshot?.match.source === 'provider';
   const competition = snapshot?.match.competition || providerFixture?.competition || 'Match centre';
   const statusLabel =
@@ -78,6 +81,19 @@ export function ClubCentre({
               {live.connection}
             </span>
           </div>
+          {isDemo && (
+            <div
+              role="note"
+              className="mt-3 rounded-xl border border-gold/60 bg-gold/10 p-3 text-sm text-gold"
+            >
+              <span className="font-bold uppercase tracking-wider">Demo simulation</span>
+              <span className="mx-2" aria-hidden="true">
+                ·
+              </span>
+              Simulated match, not real cricket. It runs in an automatic loop; chat, predictions,
+              Ask, commentary, scorecard and realtime updates use simulated deliveries.
+            </div>
+          )}
           {isProvider && (
             <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
               <span className="rounded-full border border-gold/50 px-2.5 py-1 font-bold uppercase tracking-wider text-gold">
@@ -160,21 +176,45 @@ export function ClubCentre({
                     </p>
                   </section>
                 ) : auth.session?.user.role === 'admin' ? (
-                  <AdminOps
-                    key={auth.session.user.id}
-                    session={auth.session}
-                    logout={logout}
-                    snapshot={snapshot}
-                    refreshMatch={live.refreshSnapshot}
-                    onFinished={onMatchFinished}
-                  />
+                  isDemo ? (
+                    <div className="mx-auto grid max-w-3xl gap-4">
+                      <section className={panel}>
+                        <h2 className="text-xl font-bold">Demo simulation controls</h2>
+                        <p className="my-3 text-muted">
+                          Deliveries for this match are generated automatically and the match
+                          restarts in a new cycle when complete. Normal admin score and finish
+                          actions below remain available for evaluation and are visible to all
+                          viewers.
+                        </p>
+                      </section>
+                      <AdminOps
+                        key={auth.session.user.id}
+                        session={auth.session}
+                        logout={logout}
+                        snapshot={snapshot}
+                        refreshMatch={live.refreshSnapshot}
+                        onFinished={onMatchFinished}
+                      />
+                    </div>
+                  ) : (
+                    <AdminOps
+                      key={auth.session.user.id}
+                      session={auth.session}
+                      logout={logout}
+                      snapshot={snapshot}
+                      refreshMatch={live.refreshSnapshot}
+                      onFinished={onMatchFinished}
+                    />
+                  )
                 ) : auth.restoring ? (
                   <Skeleton />
                 ) : (
                   <section className={panel}>
                     <h2 className="text-xl font-bold">Admins only</h2>
                     <p className="my-3 text-muted">
-                      Sign in with an admin account to manage this match.
+                      {isDemo
+                        ? 'The demo match is driven by the autoplay simulation. Sign in with an admin account to manage it.'
+                        : 'Sign in with an admin account to manage this match.'}
                     </p>
                     <button className={secondary} onClick={signin}>
                       Sign in

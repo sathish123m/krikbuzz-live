@@ -40,10 +40,14 @@ const matchSelection = {
   source: matches.source,
   competition: matches.competition,
   statusLabel: matches.statusLabel,
+  isDemo: matches.isDemo,
   officialScore: matches.officialScore,
 } as const;
 
-type MatchRecord = MatchSummary & { officialScore: OfficialScoreSnapshot | null };
+type MatchRecord = Omit<MatchSummary, 'isDemo'> & {
+  isDemo: boolean;
+  officialScore: OfficialScoreSnapshot | null;
+};
 
 function toMatchSummary(record: MatchRecord): MatchSummary {
   return {
@@ -58,6 +62,7 @@ function toMatchSummary(record: MatchRecord): MatchSummary {
     source: record.source,
     competition: record.competition,
     statusLabel: record.statusLabel,
+    ...(record.isDemo ? { isDemo: true as const } : {}),
   };
 }
 
