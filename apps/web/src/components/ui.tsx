@@ -15,11 +15,23 @@ export function Source({
   kind?: 'answer' | 'commentary';
 }) {
   const label =
-    value.source === 'ai' ? (kind === 'commentary' ? 'AI commentary' : 'AI answer') : 'Match facts';
+    value.source === 'ai'
+      ? kind === 'commentary'
+        ? 'AI commentary'
+        : 'AI answer'
+      : value.source === 'provider'
+        ? kind === 'commentary'
+          ? 'Cricbuzz commentary'
+          : 'Provided feed'
+        : 'Match facts';
   return (
     <span
       className={`inline-block rounded border px-2 py-0.5 text-xs font-medium ${
-        value.source === 'ai' ? 'border-mint/50 text-mint' : 'border-line text-muted'
+        value.source === 'ai'
+          ? 'border-mint/50 text-mint'
+          : value.source === 'provider'
+            ? 'border-gold/50 text-gold'
+            : 'border-line text-muted'
       }`}
       title={value.source === 'ai' && value.model ? `Model: ${value.model}` : undefined}
     >

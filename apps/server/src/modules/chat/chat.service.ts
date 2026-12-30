@@ -151,7 +151,7 @@ export function createChatService(options: ChatServiceOptions = {}): ChatService
         message,
         moderation: {
           decision: 'allowed',
-          source: moderation.provenance.source,
+          source: moderation.provenance.source === 'ai' ? 'ai' : 'fallback',
           model: moderation.provenance.source === 'ai' ? moderation.provenance.model : null,
         },
       };

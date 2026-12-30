@@ -40,7 +40,11 @@ export interface CommentaryListResult {
 
 export interface CommentaryService {
   listCommentary(matchId: string, query: CommentaryListQuery): Promise<CommentaryListResult>;
-  onBallCommitted(matchId: string, ball: BallDto, options?: { useAi?: boolean }): void;
+  onBallCommitted(
+    matchId: string,
+    ball: BallDto,
+    options?: { useAi?: boolean; useSuppliedCommentary?: boolean },
+  ): void;
   flush(): Promise<void>;
 }
 
@@ -60,6 +64,21 @@ const COMMENTARY_SYSTEM_PROMPT =
 
 function fallbackProvenance(): AiProvenance {
   return { source: 'fallback', provider: 'deterministic', model: null };
+}
+
+function providerProvenance(): AiProvenance {
+  return { source: 'provider', provider: 'cricbuzz', model: null };
+}
+
+/** Provider-supplied delivery wording, shown as-is within the commentary limit. */
+export function buildSuppliedCommentary(ball: BallDto): CommentaryDraft | null {
+  const supplied = ball.commentary?.replace(/\s+/g, ' ').trim();
+  if (!supplied) return null;
+  const text =
+    supplied.length <= COMMENTARY_MAX_LENGTH
+      ? supplied
+      : `${supplied.slice(0, COMMENTARY_MAX_LENGTH - 3).trimEnd()}...`;
+  return { text, provenance: providerProvenance() };
 }
 
 function defaultAiProvider(): AiProvider {
@@ -283,7 +302,7 @@ export function createCommentaryService(options: CommentaryServiceOptions = {}):
       query: CommentaryListQuery,
     ): Promise<CommentaryListResult> {
       const [match] = await database
-        .select({ id: matches.id })
+        .select({ id: matches.id, source: matches.source })
         .from(matches)
         .where(eq(matches.id, matchId))
         .limit(1);
@@ -321,10 +340,11 @@ export function createCommentaryService(options: CommentaryServiceOptions = {}):
         if (cached) {
           return cached;
         }
+        const supplied = match.source === 'provider' ? buildSuppliedCommentary(ball) : null;
         return createDto(
           matchId,
           ball,
-          buildDeterministicCommentary(ball),
+          supplied ?? buildDeterministicCommentary(ball),
           new Date(ball.createdAt),
         );
       });
@@ -332,9 +352,21 @@ export function createCommentaryService(options: CommentaryServiceOptions = {}):
       return { matchId, cycle, entries };
     },
 
-    onBallCommitted(matchId: string, ball: BallDto, options: { useAi?: boolean } = {}): void {
+    onBallCommitted(
+      matchId: string,
+      ball: BallDto,
+      options: { useAi?: boolean; useSuppliedCommentary?: boolean } = {},
+    ): void {
       try {
         if (getCached(matchId, ball.seq)) {
+          return;
+        }
+
+        // Provider-supplied delivery wording is already authoritative commentary;
+        // do not spend AI or replace it with a generated paraphrase.
+        const supplied = options.useSuppliedCommentary ? buildSuppliedCommentary(ball) : null;
+        if (supplied) {
+          publishDraft(matchId, ball, supplied);
           return;
         }
 

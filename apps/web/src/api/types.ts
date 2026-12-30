@@ -79,6 +79,7 @@ export interface Ball extends Delivery {
 }
 export type Provenance =
   | { source: 'ai'; provider: 'openai-compatible'; model: string }
+  | { source: 'provider'; provider: 'cricbuzz'; model: null }
   | { source: 'fallback'; provider: 'deterministic'; model: null };
 export interface Commentary extends Delivery {
   matchId: string;

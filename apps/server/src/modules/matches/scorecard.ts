@@ -127,8 +127,22 @@ function buildInningsScorecard(innings: number, balls: readonly ScorecardBall[])
     }
 
     bowlerLine.legalBalls += ball.isLegal ? 1 : 0;
-    bowlerLine.runsConceded += ball.runsOffBat + ball.extraRuns;
-    bowlerLine.wickets += ball.isWicket ? 1 : 0;
+    // Byes and leg-byes are legal deliveries but are not charged to the bowler;
+    // wides and no-balls are illegal deliveries and are charged.
+    bowlerLine.runsConceded += ball.runsOffBat + (ball.isLegal ? 0 : ball.extraRuns);
+    const dismissal = (ball.dismissalType ?? '').toLowerCase();
+    const creditedToBowler =
+      ball.isWicket &&
+      ![
+        'run out',
+        'retired',
+        'retired hurt',
+        'obstructing the field',
+        'handled the ball',
+        'timed out',
+        'absent',
+      ].includes(dismissal);
+    bowlerLine.wickets += creditedToBowler ? 1 : 0;
   }
 
   // A batter is dismissed only by a wicket ball naming them as dismissedBatter.
@@ -137,11 +151,21 @@ function buildInningsScorecard(innings: number, balls: readonly ScorecardBall[])
       continue;
     }
 
-    const batterLine = batterLines.get(ball.dismissedBatter);
-    if (batterLine) {
-      batterLine.dismissed = true;
-      batterLine.dismissalType = ball.dismissalType;
+    let batterLine = batterLines.get(ball.dismissedBatter);
+    if (!batterLine) {
+      batterLine = {
+        batter: ball.dismissedBatter,
+        runs: 0,
+        ballsFaced: 0,
+        fours: 0,
+        sixes: 0,
+        dismissed: false,
+        dismissalType: null,
+      };
+      batterLines.set(ball.dismissedBatter, batterLine);
     }
+    batterLine.dismissed = true;
+    batterLine.dismissalType = ball.dismissalType;
   }
 
   return {

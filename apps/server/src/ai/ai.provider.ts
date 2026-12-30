@@ -1,5 +1,6 @@
 export type AiProvenance =
   | { source: 'ai'; provider: 'openai-compatible'; model: string }
+  | { source: 'provider'; provider: 'cricbuzz'; model: null }
   | { source: 'fallback'; provider: 'deterministic'; model: null };
 
 export type AiCompletionResult =

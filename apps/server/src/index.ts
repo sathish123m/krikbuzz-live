@@ -7,6 +7,7 @@ import { createAiProvider } from './ai/ai.provider.js';
 import { closeDatabase, db } from './db/client.js';
 import { env } from './env.js';
 import { createCommentaryService } from './modules/analysis/commentary.service.js';
+import { createCricbuzzProvider } from './modules/live/cricbuzz.js';
 import { createLiveFeed } from './modules/live/live-feed.js';
 import { createOfficialScoreSync } from './modules/live/provider-sync.js';
 import { createSettlementService } from './modules/predictions/settlement.service.js';
@@ -46,8 +47,15 @@ const realtimeHub = env.REALTIME_DATABASE_URL
   : createRealtimeHub();
 const commentaryService = createCommentaryService({ realtimeHub, aiProvider });
 const settlementService = createSettlementService();
-const providerSync = createOfficialScoreSync({ settlementService });
-const liveFeed = createLiveFeed(aiProvider, fetch, { sync: providerSync });
+const providerSync = createOfficialScoreSync({
+  settlementService,
+  realtimeHub,
+  commentaryService,
+});
+const liveFeed = createLiveFeed(aiProvider, fetch, {
+  provider: createCricbuzzProvider(),
+  sync: providerSync,
+});
 liveFeed.start();
 const demoMatchLoop = createDemoMatchLoop({ realtimeHub, commentaryService });
 try {

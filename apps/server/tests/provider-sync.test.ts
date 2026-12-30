@@ -1,12 +1,13 @@
-import { eq } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import request from 'supertest';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
 import { closeDatabase, db } from '../src/db/client.js';
 import { balls, matches } from '../src/db/schema.js';
 import {
   createOfficialScoreSync,
   inferOversPerInnings,
+  type ProviderBallInput,
   type ProviderFixtureInput,
 } from '../src/modules/live/provider-sync.js';
 import {
@@ -14,8 +15,13 @@ import {
   MatchesServiceError,
 } from '../src/modules/matches/matches.service.js';
 import { buildDeterministicAnswer } from '../src/modules/analysis/ask.service.js';
+import {
+  createCommentaryService,
+  type CommentaryDto,
+} from '../src/modules/analysis/commentary.service.js';
 import { buildMatchFactSheet } from '../src/modules/analysis/fact-sheet.js';
 import type { SettlementService } from '../src/modules/predictions/settlement.service.js';
+import type { RealtimeHub } from '../src/realtime/hub.js';
 import { resetDatabase } from './helpers/db.js';
 
 const fixtureInput: ProviderFixtureInput = {
@@ -170,6 +176,228 @@ describe('provider fixture and official score sync', () => {
     expect(buildDeterministicAnswer('Who is the top scorer?', sheet)).toContain(
       'Batting figures are not available',
     );
+  });
+
+  it('persists deduplicated provider deliveries with provider commentary, scorecard, realtime and settlement', async () => {
+    const publishedBalls: number[] = [];
+    const publishedCommentary: CommentaryDto[] = [];
+    const realtimeHub = {
+      subscribe: vi.fn(),
+      publishBall: vi.fn((_matchId: string, ball: { seq: number }) => {
+        publishedBalls.push(ball.seq);
+      }),
+      publishChat: vi.fn(),
+      publishCommentary: vi.fn((_matchId: string, commentary: CommentaryDto) => {
+        publishedCommentary.push(commentary);
+      }),
+      close: vi.fn(),
+    } as unknown as RealtimeHub;
+    const commentaryService = createCommentaryService({
+      realtimeHub,
+      aiProvider: {
+        isConfigured: () => false,
+        provenance: () => ({ source: 'fallback', provider: 'deterministic', model: null }),
+        complete: async () => ({
+          ok: false,
+          reason: 'not_configured',
+          provenance: { source: 'fallback', provider: 'deterministic', model: null },
+        }),
+      },
+    });
+    const settlement = fakeSettlement();
+    const sync = createOfficialScoreSync({
+      settlementService: settlement,
+      realtimeHub,
+      commentaryService,
+    });
+
+    const deliveries: ProviderBallInput[] = [
+      {
+        providerBallId: 1003,
+        innings: 1,
+        over: 0,
+        ballInOver: 2,
+        batter: 'Shafali Verma',
+        bowler: 'Marizanne Kapp',
+        runsOffBat: 0,
+        extraRuns: 0,
+        isLegal: true,
+        isWicket: true,
+        dismissedBatter: 'Shafali Verma',
+        dismissalType: 'caught',
+        commentary: 'Kapp to Shafali, caught at cover!',
+      },
+      {
+        providerBallId: 1001,
+        innings: 1,
+        over: 0,
+        ballInOver: 1,
+        batter: 'Shafali Verma',
+        bowler: 'Marizanne Kapp',
+        runsOffBat: 4,
+        extraRuns: 0,
+        isLegal: true,
+        isWicket: false,
+        dismissedBatter: null,
+        dismissalType: null,
+        commentary: 'Kapp to Shafali, FOUR, driven through the covers',
+      },
+      {
+        providerBallId: 1002,
+        innings: 1,
+        over: 0,
+        ballInOver: 2,
+        batter: 'Shafali Verma',
+        bowler: 'Marizanne Kapp',
+        runsOffBat: 0,
+        extraRuns: 1,
+        isLegal: false,
+        isWicket: false,
+        dismissedBatter: null,
+        dismissalType: null,
+        commentary: 'Kapp to Shafali, wide down the leg side',
+      },
+      {
+        providerBallId: -1,
+        innings: 1,
+        over: 0,
+        ballInOver: 1,
+        batter: 'Invalid',
+        bowler: 'Invalid',
+        runsOffBat: 0,
+        extraRuns: 0,
+        isLegal: true,
+        isWicket: false,
+        dismissedBatter: null,
+        dismissalType: null,
+        commentary: null,
+      },
+    ];
+    const first: ProviderFixtureInput = {
+      ...fixtureInput,
+      currentInnings: 1,
+      innings: [{ team: 'India Women', number: 1, runs: 5, wickets: 1, overs: 0.2 }],
+      deliveries,
+    };
+
+    await sync.sync([first]);
+
+    const rows = await db
+      .select()
+      .from(balls)
+      .where(eq(balls.matchId, 'cricbuzz-501'))
+      .orderBy(asc(balls.seq));
+    expect(rows.map((row) => [row.seq, row.providerBallId, row.over, row.ballInOver])).toEqual([
+      [1, 1001, 0, 1],
+      [2, 1002, 0, 2],
+      [3, 1003, 0, 2],
+    ]);
+    expect(publishedBalls).toEqual([1, 2, 3]);
+    expect(publishedCommentary.map((entry) => entry.provenance)).toEqual([
+      { source: 'provider', provider: 'cricbuzz', model: null },
+      { source: 'provider', provider: 'cricbuzz', model: null },
+      { source: 'provider', provider: 'cricbuzz', model: null },
+    ]);
+    expect(settlement.settled).toEqual(['cricbuzz-501']);
+    expect(sync.status()).toMatchObject({
+      lastFixtures: 1,
+      lastBallsInserted: 3,
+      totalBallsInserted: 3,
+      lastError: null,
+    });
+
+    const resolvedCommentary = await commentaryService.listCommentary('cricbuzz-501', {});
+    expect(resolvedCommentary.entries.map((entry) => entry.text)).toEqual([
+      'Kapp to Shafali, FOUR, driven through the covers',
+      'Kapp to Shafali, wide down the leg side',
+      'Kapp to Shafali, caught at cover!',
+    ]);
+    expect(resolvedCommentary.entries[0]?.provenance).toEqual({
+      source: 'provider',
+      provider: 'cricbuzz',
+      model: null,
+    });
+
+    // Re-polling unchanged deliveries inserts nothing; a new delivery appends.
+    await sync.sync([first]);
+    expect(sync.status()).toMatchObject({
+      lastBallsInserted: 0,
+      totalBallsInserted: 3,
+    });
+    expect(publishedBalls).toEqual([1, 2, 3]);
+
+    await sync.sync([
+      {
+        ...first,
+        innings: [{ team: 'India Women', number: 1, runs: 6, wickets: 1, overs: 0.3 }],
+        deliveries: [
+          ...deliveries,
+          {
+            providerBallId: 1004,
+            innings: 1,
+            over: 0,
+            ballInOver: 3,
+            batter: 'Jemimah Rodrigues',
+            bowler: 'Marizanne Kapp',
+            runsOffBat: 1,
+            extraRuns: 0,
+            isLegal: true,
+            isWicket: false,
+            dismissedBatter: null,
+            dismissalType: null,
+            commentary: 'Kapp to Jemimah, worked to midwicket for one',
+          },
+        ],
+      },
+    ]);
+    expect(publishedBalls).toEqual([1, 2, 3, 4]);
+    expect(sync.status()).toMatchObject({
+      lastBallsInserted: 1,
+      totalBallsInserted: 4,
+    });
+
+    const service = createMatchesService(db);
+    const card = await service.getScorecard('cricbuzz-501', {});
+    expect(card.innings[0]).toMatchObject({
+      innings: 1,
+      runs: 6,
+      wickets: 1,
+      legalBalls: 3,
+      overs: '0.3',
+      batting: [
+        {
+          batter: 'Shafali Verma',
+          runs: 4,
+          ballsFaced: 2,
+          fours: 1,
+          sixes: 0,
+          dismissed: true,
+          dismissalType: 'caught',
+        },
+        {
+          batter: 'Jemimah Rodrigues',
+          runs: 1,
+          ballsFaced: 1,
+          fours: 0,
+          sixes: 0,
+          dismissed: false,
+          dismissalType: null,
+        },
+      ],
+      bowling: [
+        {
+          bowler: 'Marizanne Kapp',
+          legalBalls: 3,
+          overs: '0.3',
+          runsConceded: 6,
+          wickets: 1,
+        },
+      ],
+    });
+
+    const listed = await service.listBalls('cricbuzz-501', {});
+    expect(listed.map((ball) => ball.seq)).toEqual([1, 2, 3, 4]);
+    expect(listed[0]?.commentary).toBe('Kapp to Shafali, FOUR, driven through the covers');
   });
 
   it('blocks predictions, local club scoring and completion on provider matches without deliveries', async () => {

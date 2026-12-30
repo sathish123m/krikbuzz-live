@@ -1,6 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AiCompletionResult, AiProvider, AiProvenance } from '../src/ai/ai.provider.js';
+import { parseCricbuzzLiveHtml } from '../src/modules/live/cricbuzz.js';
 import { createLiveFeed } from '../src/modules/live/live-feed.js';
+import type {
+  ProviderBallInput,
+  ProviderFixtureInput,
+  ProviderSync,
+  ProviderSyncStatus,
+} from '../src/modules/live/provider-sync.js';
+import type { LiveFixtureProvider } from '../src/modules/live/provider-types.js';
 
 const aiProvenance: AiProvenance = {
   source: 'ai',
@@ -360,6 +368,66 @@ describe('live score feed', () => {
       'India Women reach 43/1 after 6.3 overs.',
     );
     expect(feed.snapshot().fixtures[0]?.commentary[1]?.text).toContain('42/1');
+  });
+
+  it('syncs official totals first, then enriched deliveries, and keeps totals if detail loading fails', async () => {
+    const mapped = parseCricbuzzLiveHtml(cricbuzzHtml([fixture()]));
+    const delivery: ProviderBallInput = {
+      providerBallId: 123456,
+      innings: 1,
+      over: 0,
+      ballInOver: 1,
+      batter: 'Shafali Verma',
+      bowler: 'Marizanne Kapp',
+      runsOffBat: 4,
+      extraRuns: 0,
+      isLegal: true,
+      isWicket: false,
+      dismissedBatter: null,
+      dismissalType: null,
+      commentary: 'Kapp to Shafali, FOUR',
+    };
+    const status: ProviderSyncStatus = {
+      lastSyncAt: null,
+      lastBallSyncAt: null,
+      lastError: null,
+      lastFixtures: 0,
+      lastBallsInserted: 0,
+      totalBallsInserted: 0,
+    };
+    const sync = {
+      sync: vi.fn(async (_fixtures: ProviderFixtureInput[]) => undefined),
+      status: () => status,
+    } satisfies ProviderSync;
+    const loadDeliveries = vi
+      .fn<NonNullable<LiveFixtureProvider['loadDeliveries']>>()
+      .mockResolvedValueOnce(new Map([['cricbuzz-169787', [delivery]]]))
+      .mockRejectedValue(new Error('commentary unavailable'));
+    const provider: LiveFixtureProvider = {
+      name: 'Cricbuzz',
+      load: async () => mapped,
+      loadDeliveries,
+    };
+    const feed = createLiveFeed(
+      fakeProvider({ isConfigured: () => false }),
+      vi.fn() as unknown as typeof fetch,
+      { provider, sync },
+    );
+
+    await feed.refresh();
+
+    expect(sync.sync).toHaveBeenCalledTimes(2);
+    const firstCall = sync.sync.mock.calls[0]?.[0] ?? [];
+    const secondCall = sync.sync.mock.calls[1]?.[0] ?? [];
+    expect(firstCall[0]?.deliveries).toBeUndefined();
+    expect(secondCall[0]?.deliveries).toEqual([delivery]);
+    expect(feed.snapshot().fixtures[0]?.innings).toHaveLength(2);
+
+    await feed.refresh();
+    expect(sync.sync).toHaveBeenCalledTimes(3);
+    expect(sync.sync.mock.calls[2]?.[0]?.[0]?.deliveries).toBeUndefined();
+    expect(feed.snapshot().feed).toBe('current');
+    expect(feed.snapshot().fixtures[0]?.innings[0]).toMatchObject({ runs: 134, wickets: 7 });
   });
 
   it('polls repeatedly after start and stops scheduling after stop', async () => {

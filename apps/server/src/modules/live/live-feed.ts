@@ -273,6 +273,31 @@ export function createLiveFeed(
         } catch {
           // Persistence errors must not hide the confirmed score feed.
         }
+
+        if (provider.loadDeliveries && !stopped) {
+          try {
+            const deliveriesByFixture = await provider.loadDeliveries(request, mappedFixtures);
+            if (!stopped) {
+              let hasDeliveries = false;
+              const enrichedFixtures = providerFixtures.map((fixture) => {
+                const deliveries = deliveriesByFixture.get(fixture.id);
+                if (!deliveries || deliveries.length === 0) return fixture;
+                hasDeliveries = true;
+                return { ...fixture, deliveries };
+              });
+
+              if (hasDeliveries) {
+                try {
+                  await options.sync.sync(enrichedFixtures);
+                } catch {
+                  // Persistence errors must not hide the confirmed score feed.
+                }
+              }
+            }
+          } catch {
+            // Delivery-detail failures keep official totals and the confirmed score feed.
+          }
+        }
       }
 
       state = {

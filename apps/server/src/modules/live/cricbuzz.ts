@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { createCricbuzzDeliveryLoader } from './cricbuzz-deliveries.js';
 import { inferOversPerInnings } from './provider-sync.js';
 import type { LiveFixtureProvider, MappedProviderFixture } from './provider-types.js';
 
@@ -302,7 +303,19 @@ export async function loadCricbuzzLiveFixtures(
   return parseCricbuzzLiveHtml(await response.text());
 }
 
+/** Landing-page-only Cricbuzz provider; does not fetch per-match detail. */
 export const cricbuzzProvider: LiveFixtureProvider = {
   name: 'Cricbuzz',
   load: (request) => loadCricbuzzLiveFixtures(request),
 };
+
+/** Cricbuzz provider that also loads per-innings delivery commentary. */
+export function createCricbuzzProvider(options?: {
+  concurrency?: number;
+  timeoutMs?: number;
+}): LiveFixtureProvider {
+  return {
+    ...cricbuzzProvider,
+    loadDeliveries: createCricbuzzDeliveryLoader(options),
+  };
+}
