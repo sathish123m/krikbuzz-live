@@ -350,8 +350,8 @@ export default function App() {
           )}
           {directory?.checkedAt && (
             <small className="text-muted">
-              Feed: Sportmonks · Last confirmed {new Date(directory.checkedAt).toLocaleString()} ·
-              Refreshes automatically
+              Feed: Cricbuzz public live scores · Last confirmed{' '}
+              {new Date(directory.checkedAt).toLocaleString()} · Refreshes automatically
             </small>
           )}
           {directory && directory.local.length > 0 && !local && (

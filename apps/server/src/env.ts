@@ -15,10 +15,6 @@ const postgresUrlSchema = z.string().refine((value) => {
 
 const envSchema = z.object({
   DATABASE_URL: postgresUrlSchema,
-  SPORTMONKS_API_TOKEN: z.preprocess(
-    (value) => (typeof value === 'string' && value.trim().length === 0 ? undefined : value),
-    z.string().trim().min(1).optional(),
-  ),
   REALTIME_DATABASE_URL: postgresUrlSchema.optional(),
   JWT_SECRET: z.string().min(32),
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),

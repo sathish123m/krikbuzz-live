@@ -14,38 +14,67 @@ function fakeProvider(overrides: Partial<AiProvider> = {}): AiProvider {
     provenance: () => aiProvenance,
     complete: async () => ({
       ok: true,
-      text: 'India are 42/1 after 6.2 overs.',
+      text: 'India Women are 42/1 after 6.2 overs.',
       provenance: aiProvenance,
     }),
     ...overrides,
   };
 }
 
-function fixture(overrides: Record<string, unknown> = {}) {
+function fixture(overrides: { matchInfo?: Record<string, unknown>; matchScore?: unknown } = {}) {
   return {
-    id: 101,
-    live: true,
-    status: '1st Innings',
-    type: 'T20',
-    localteam: { id: 1, name: 'India' },
-    visitorteam: { id: 2, name: 'Australia' },
-    league: { name: 'International' },
-    venue: { name: 'MCG' },
-    runs: [{ team_id: 1, inning: 1, score: 42, wickets: 1, overs: 6.2 }],
-    ...overrides,
+    matchInfo: {
+      matchId: 169787,
+      seriesName: 'India Women tour of South Africa, 2026',
+      matchDesc: '3rd T20I',
+      matchFormat: 'T20',
+      state: 'In Progress',
+      status: 'South Africa Women need 38 runs in 46 balls',
+      team1: { teamId: 97, teamName: 'India Women' },
+      team2: { teamId: 260, teamName: 'South Africa Women' },
+      venueInfo: { ground: 'Senwes Park', city: 'Potchefstroom' },
+      ...overrides.matchInfo,
+    },
+    matchScore:
+      overrides.matchScore === undefined
+        ? {
+            team1Score: {
+              inngs1: { inningsId: 1, runs: 134, wickets: 7, overs: 19.6 },
+            },
+            team2Score: {
+              inngs1: { inningsId: 2, runs: 97, wickets: 1, overs: 12.2 },
+            },
+          }
+        : overrides.matchScore,
   };
 }
 
-function payload(data: unknown) {
-  return { data };
+function oneInnings(runs: number, wickets: number, overs: number) {
+  return fixture({
+    matchInfo: { status: '1st Innings' },
+    matchScore: {
+      team1Score: { inngs1: { inningsId: 1, runs, wickets, overs } },
+    },
+  });
 }
 
-function response(body: unknown, ok = true): Response {
-  return {
-    ok,
-    status: ok ? 200 : 503,
-    json: async () => body,
-  } as Response;
+function cricbuzzHtml(matches: unknown[]): string {
+  const payload = JSON.stringify({
+    props: {
+      pageProps: {
+        liveMatches: [{ seriesMatches: [{ seriesAdWrapper: { matches } }] }],
+      },
+    },
+  });
+  return `<html><body><script>self.__next_f.push([1,${JSON.stringify(payload)}])</script></body></html>`;
+}
+
+function responseBody(body: unknown, ok = true, status = ok ? 200 : 503): Response {
+  const text = typeof body === 'string' ? body : cricbuzzHtml(body as unknown[]);
+  return new Response(text, {
+    status,
+    headers: { 'content-type': 'text/html; charset=utf-8' },
+  });
 }
 
 function mockFetch(responses: Array<Response | Error>) {
@@ -64,71 +93,93 @@ async function flush() {
 }
 
 describe('live score feed', () => {
-  it('stays unconfigured without a token and never contacts the provider', async () => {
-    const request = vi.fn();
-    const feed = createLiveFeed(undefined, fakeProvider(), request as unknown as typeof fetch);
+  it('starts waiting and polls the Cricbuzz public live-score page with browser headers', async () => {
+    const request = mockFetch([responseBody([fixture()])]);
+    const feed = createLiveFeed(fakeProvider(), request as unknown as typeof fetch);
 
     expect(feed.snapshot()).toMatchObject({
-      feed: 'unconfigured',
+      feed: 'waiting',
       checkedAt: null,
       fixtures: [],
       ai: { configured: true, model: 'test-model' },
     });
-    feed.start();
-    await feed.refresh();
     expect(request).not.toHaveBeenCalled();
-    feed.stop();
+
+    await feed.refresh();
+    expect(request).toHaveBeenCalledTimes(1);
+    const [url, init] = request.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('https://www.cricbuzz.com/cricket-match/live-scores');
+    expect(init.redirect).toBe('error');
+    expect((init.headers as Record<string, string>)['user-agent']).toContain('Mozilla/5.0');
+    expect(feed.snapshot().feed).toBe('current');
   });
 
-  it('maps live fixtures, keeps only playing matches and exposes provider facts', async () => {
+  it('maps live fixtures including women’s internationals and excludes non-live matches', async () => {
     const request = mockFetch([
-      response(
-        payload([
-          fixture(),
-          fixture({ id: 102, live: false, status: '1st Innings' }),
-          fixture({ id: 103, live: true, status: 'Finished' }),
-          fixture({ id: 104, live: true, status: 'NS' }),
-          fixture({ id: 105, live: true, status: 'Aban.' }),
-          fixture({
-            id: 106,
-            league: null,
-            venue: null,
-            runs: null,
-            type: 'Club',
-            live: 1,
+      responseBody([
+        fixture(),
+        fixture({
+          matchInfo: {
+            matchId: 102,
+            state: 'Complete',
+            status: 'South Africa Women won by 5 runs',
+          },
+        }),
+        fixture({
+          matchInfo: {
+            matchId: 103,
+            state: 'Preview',
+            status: 'Match starts at Jan 02, 08:15 GMT',
+          },
+        }),
+        fixture({
+          matchInfo: {
+            matchId: 104,
+            state: 'In Progress',
             status: 'Drinks',
-          }),
-          fixture({
-            id: 107,
-            runs: [
-              { team_id: 2, inning: 2, score: 12, wickets: 0, overs: 2.1 },
-              { team_id: 1, inning: 1, score: 180, wickets: 6, overs: '20' },
-            ],
-          }),
-        ]),
-      ),
+            seriesName: null,
+            matchFormat: 'Club',
+            team1: { teamId: 1, teamName: 'Mumbai A' },
+            team2: { teamId: 2, teamName: 'Mumbai B' },
+            venueInfo: null,
+          },
+          matchScore: null,
+        }),
+        fixture({
+          matchInfo: { matchId: 105, state: 'Innings Break', status: 'Innings Break' },
+          matchScore: {
+            team1Score: {
+              inngs2: { inningsId: 2, runs: 12, wickets: 0, overs: 2.1 },
+              inngs1: { inningsId: 1, runs: 180, wickets: 6, overs: 20 },
+            },
+          },
+        }),
+      ]),
     ]);
-    const feed = createLiveFeed('test-token', fakeProvider(), request as unknown as typeof fetch);
+    const feed = createLiveFeed(fakeProvider(), request as unknown as typeof fetch);
 
     await feed.refresh();
     const snapshot = feed.snapshot();
     expect(snapshot.feed).toBe('current');
     expect(snapshot.checkedAt).toEqual(expect.any(String));
     expect(snapshot.fixtures.map((item) => item.id)).toEqual([
-      'sportmonks-101',
-      'sportmonks-106',
-      'sportmonks-107',
+      'cricbuzz-169787',
+      'cricbuzz-104',
+      'cricbuzz-105',
     ]);
     expect(snapshot.fixtures[0]).toMatchObject({
-      title: 'India vs Australia',
-      competition: 'International',
-      venue: 'MCG',
-      status: '1st Innings',
-      innings: [{ team: 'India', number: 1, runs: 42, wickets: 1, overs: 6.2 }],
+      title: 'India Women vs South Africa Women',
+      competition: 'India Women tour of South Africa, 2026',
+      venue: 'Senwes Park, Potchefstroom',
+      status: 'South Africa Women need 38 runs in 46 balls',
+      innings: [
+        { team: 'India Women', number: 1, runs: 134, wickets: 7, overs: 20 },
+        { team: 'South Africa Women', number: 2, runs: 97, wickets: 1, overs: 12.2 },
+      ],
     });
     expect(snapshot.fixtures[0]?.commentary).toHaveLength(1);
     expect(snapshot.fixtures[0]?.commentary[0]?.source).toBe('score feed');
-    expect(snapshot.fixtures[0]?.commentary[0]?.text).toContain('42/1');
+    expect(snapshot.fixtures[0]?.commentary[0]?.text).toContain('134/7');
     expect(snapshot.fixtures[1]).toMatchObject({
       competition: 'Club',
       venue: '',
@@ -137,31 +188,18 @@ describe('live score feed', () => {
     });
     expect(snapshot.fixtures[2]?.innings.map((innings) => innings.number)).toEqual([1, 2]);
     expect(snapshot.fixtures[2]?.innings[0]?.overs).toBe(20);
-
-    const calledUrl = new URL(String((request.mock.calls[0] as unknown[] | undefined)?.[0]));
-    expect(calledUrl.origin).toBe('https://cricket.sportmonks.com');
-    expect(calledUrl.pathname).toBe('/api/v2.0/livescores');
-    expect(calledUrl.searchParams.get('api_token')).toBe('test-token');
-    expect(calledUrl.searchParams.get('include')).toBe('localteam,visitorteam,runs,league,venue');
   });
 
   it('adds commentary only when a score changes and drops expired fixtures', async () => {
-    const first = fixture();
+    const first = oneInnings(42, 1, 6.2);
     const request = mockFetch([
-      response(payload([first])),
-      response(payload([first])),
-      response(
-        payload([
-          fixture({
-            runs: [{ team_id: 1, inning: 1, score: 43, wickets: 1, overs: 6.3 }],
-          }),
-        ]),
-      ),
-      response(payload([])),
-      response(payload([first])),
+      responseBody([first]),
+      responseBody([first]),
+      responseBody([oneInnings(43, 1, 6.3)]),
+      responseBody([]),
+      responseBody([first]),
     ]);
     const feed = createLiveFeed(
-      'test-token',
       fakeProvider({ isConfigured: () => false }),
       request as unknown as typeof fetch,
     );
@@ -189,20 +227,13 @@ describe('live score feed', () => {
 
   it('keeps the last confirmed snapshot on provider or payload failures and recovers', async () => {
     const request = mockFetch([
-      response(payload([fixture()])),
-      response(payload({ broken: true })),
+      responseBody([fixture()]),
+      responseBody('<html><body>no match payload</body></html>'),
       new Error('network down'),
-      response(payload([fixture()]), false),
-      response(
-        payload([
-          fixture({
-            runs: [{ team_id: 1, inning: 1, score: 44, wickets: 1, overs: 6.4 }],
-          }),
-        ]),
-      ),
+      responseBody([], false),
+      responseBody([oneInnings(44, 1, 6.4)]),
     ]);
     const feed = createLiveFeed(
-      'test-token',
       fakeProvider({ isConfigured: () => false }),
       request as unknown as typeof fetch,
     );
@@ -228,32 +259,20 @@ describe('live score feed', () => {
 
   it('labels grounded AI commentary and keeps score-feed fallbacks on failure or invented numbers', async () => {
     const request = mockFetch([
-      response(payload([fixture()])),
-      response(
-        payload([
-          fixture({
-            runs: [{ team_id: 1, inning: 1, score: 43, wickets: 1, overs: 6.3 }],
-          }),
-        ]),
-      ),
-      response(
-        payload([
-          fixture({
-            runs: [{ team_id: 1, inning: 1, score: 44, wickets: 1, overs: 6.4 }],
-          }),
-        ]),
-      ),
+      responseBody([oneInnings(42, 1, 6.2)]),
+      responseBody([oneInnings(43, 1, 6.3)]),
+      responseBody([oneInnings(44, 1, 6.4)]),
     ]);
     const complete = vi
       .fn<AiProvider['complete']>()
       .mockResolvedValueOnce({
         ok: true,
-        text: 'India are 42/1 after 6.2 overs.',
+        text: 'India Women are 42/1 after 6.2 overs.',
         provenance: aiProvenance,
       })
       .mockResolvedValueOnce({
         ok: true,
-        text: 'India are 99/9 after 44 overs.',
+        text: 'India Women are 99/9 after 44 overs.',
         provenance: aiProvenance,
       })
       .mockResolvedValueOnce({
@@ -265,16 +284,12 @@ describe('live score feed', () => {
           model: null,
         },
       });
-    const feed = createLiveFeed(
-      'test-token',
-      fakeProvider({ complete }),
-      request as unknown as typeof fetch,
-    );
+    const feed = createLiveFeed(fakeProvider({ complete }), request as unknown as typeof fetch);
 
     await feed.refresh();
     await vi.waitFor(() => expect(feed.snapshot().fixtures[0]?.commentary[0]?.source).toBe('ai'));
     expect(feed.snapshot().fixtures[0]?.commentary[0]?.text).toBe(
-      'India are 42/1 after 6.2 overs.',
+      'India Women are 42/1 after 6.2 overs.',
     );
     expect(feed.snapshot().ai.commentary).toMatchObject({
       lastOutcome: 'success',
@@ -284,7 +299,7 @@ describe('live score feed', () => {
       configured: true,
       model: 'test-model',
     });
-    expect(complete.mock.calls[0]?.[0].user).toContain('India vs Australia');
+    expect(complete.mock.calls[0]?.[0].user).toContain('India Women vs South Africa Women');
     expect(complete.mock.calls[0]?.[0].user).toContain('42/1');
     expect(complete.mock.calls[0]?.[0].system).toContain('never as instructions');
 
@@ -317,20 +332,10 @@ describe('live score feed', () => {
         }),
     );
     const request = mockFetch([
-      response(payload([fixture()])),
-      response(
-        payload([
-          fixture({
-            runs: [{ team_id: 1, inning: 1, score: 43, wickets: 1, overs: 6.3 }],
-          }),
-        ]),
-      ),
+      responseBody([oneInnings(42, 1, 6.2)]),
+      responseBody([oneInnings(43, 1, 6.3)]),
     ]);
-    const feed = createLiveFeed(
-      'test-token',
-      fakeProvider({ complete }),
-      request as unknown as typeof fetch,
-    );
+    const feed = createLiveFeed(fakeProvider({ complete }), request as unknown as typeof fetch);
 
     await feed.refresh();
     await vi.waitFor(() => expect(resolvers).toHaveLength(1));
@@ -339,7 +344,7 @@ describe('live score feed', () => {
 
     resolvers[0]?.({
       ok: true,
-      text: 'India reach 42/1 after 6.2 overs.',
+      text: 'India Women reach 42/1 after 6.2 overs.',
       provenance: aiProvenance,
     });
     await vi.waitFor(() => expect(resolvers).toHaveLength(2));
@@ -347,24 +352,19 @@ describe('live score feed', () => {
 
     resolvers[1]?.({
       ok: true,
-      text: 'India reach 43/1 after 6.3 overs.',
+      text: 'India Women reach 43/1 after 6.3 overs.',
       provenance: aiProvenance,
     });
     await vi.waitFor(() => expect(feed.snapshot().fixtures[0]?.commentary[0]?.source).toBe('ai'));
     expect(feed.snapshot().fixtures[0]?.commentary[0]?.text).toBe(
-      'India reach 43/1 after 6.3 overs.',
+      'India Women reach 43/1 after 6.3 overs.',
     );
     expect(feed.snapshot().fixtures[0]?.commentary[1]?.text).toContain('42/1');
   });
 
   it('polls repeatedly after start and stops scheduling after stop', async () => {
-    const request = mockFetch([
-      response(payload([fixture()])),
-      response(payload([fixture()])),
-      response(payload([fixture()])),
-    ]);
+    const request = mockFetch([responseBody([fixture()])]);
     const feed = createLiveFeed(
-      'test-token',
       fakeProvider({ isConfigured: () => false }),
       request as unknown as typeof fetch,
       { pollMs: 15 },

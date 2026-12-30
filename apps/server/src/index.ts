@@ -8,7 +8,7 @@ import { closeDatabase, db } from './db/client.js';
 import { env } from './env.js';
 import { createCommentaryService } from './modules/analysis/commentary.service.js';
 import { createLiveFeed } from './modules/live/live-feed.js';
-import { createProviderSync } from './modules/live/provider-sync.js';
+import { createOfficialScoreSync } from './modules/live/provider-sync.js';
 import { createSettlementService } from './modules/predictions/settlement.service.js';
 import { createDemoMatchLoop } from './modules/simulation/demo-match.js';
 import { attachRealtimeGateway } from './realtime/gateway.js';
@@ -46,18 +46,8 @@ const realtimeHub = env.REALTIME_DATABASE_URL
   : createRealtimeHub();
 const commentaryService = createCommentaryService({ realtimeHub, aiProvider });
 const settlementService = createSettlementService();
-const providerSync = env.SPORTMONKS_API_TOKEN
-  ? createProviderSync({
-      token: env.SPORTMONKS_API_TOKEN,
-      realtimeHub,
-      commentaryService,
-      settlementService,
-    })
-  : undefined;
-
-const liveFeed = createLiveFeed(env.SPORTMONKS_API_TOKEN, aiProvider, fetch, {
-  sync: providerSync,
-});
+const providerSync = createOfficialScoreSync({ settlementService });
+const liveFeed = createLiveFeed(aiProvider, fetch, { sync: providerSync });
 liveFeed.start();
 const demoMatchLoop = createDemoMatchLoop({ realtimeHub, commentaryService });
 try {

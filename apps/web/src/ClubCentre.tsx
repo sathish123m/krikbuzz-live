@@ -100,7 +100,7 @@ export function ClubCentre({
                 {statusLabel}
               </span>
               <span className="rounded-full border border-line px-2.5 py-1 text-muted">
-                Official live score feed · read-only
+                Cricbuzz live score feed · read-only
               </span>
             </div>
           )}

@@ -71,7 +71,7 @@ function fakeFeed(): LiveFeed {
       checkedAt: '2026-12-27T10:00:00.000Z',
       fixtures: [
         {
-          id: 'sportmonks-77',
+          id: 'cricbuzz-77',
           title: 'England vs South Africa',
           status: '1st Innings',
           competition: 'International',

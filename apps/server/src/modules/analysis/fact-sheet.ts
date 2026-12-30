@@ -163,7 +163,7 @@ function baseMatchFactLines(match: MatchFacts): string[] {
     lines.push('Data source: simulated demo match, not a real cricket fixture.');
   }
   if (match.source === 'provider') {
-    lines.push('Data source: official live cricket score feed.');
+    lines.push('Data source: Cricbuzz live cricket score feed.');
     if (match.competition) lines.push(`Competition: ${match.competition}.`);
     if (match.statusLabel) lines.push(`Provider status: ${match.statusLabel}.`);
   }

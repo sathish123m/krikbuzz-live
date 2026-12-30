@@ -1,4 +1,3 @@
-import { z } from 'zod';
 import type {
   LiveAiDiagnostics,
   LiveDirectory,
@@ -7,41 +6,10 @@ import type {
 } from '@krikbuzz/shared';
 import type { AiProvider } from '../../ai/ai.provider.js';
 import { isGroundedInFactSheet, normalizeGeneratedText } from '../../ai/grounding.js';
-import {
-  inferOversPerInnings,
-  type ProviderFixtureInput,
-  type ProviderSync,
-} from './provider-sync.js';
+import { cricbuzzProvider } from './cricbuzz.js';
+import type { ProviderFixtureInput, ProviderSync } from './provider-sync.js';
+import type { LiveFixtureProvider } from './provider-types.js';
 
-const teamSchema = z.object({
-  id: z.number().int(),
-  name: z.string().trim().min(1),
-});
-const namedSchema = z.object({ name: z.string().trim().min(1) }).nullish();
-const runSchema = z.object({
-  team_id: z.number().int(),
-  inning: z.number().int().positive(),
-  score: z.number().int().nonnegative(),
-  wickets: z.number().int().nonnegative(),
-  overs: z.coerce.number().finite().nonnegative(),
-});
-const fixtureSchema = z.object({
-  id: z.number().int(),
-  live: z
-    .union([z.boolean(), z.literal(0), z.literal(1)])
-    .nullish()
-    .transform((value) => value === true || value === 1),
-  status: z.string().trim().min(1),
-  type: z.string().trim().nullish(),
-  localteam: teamSchema,
-  visitorteam: teamSchema,
-  league: namedSchema,
-  venue: namedSchema,
-  runs: z.array(runSchema).nullish(),
-});
-
-const TERMINAL_STATUS =
-  /^(NS|Not Started|Finished|Aban\.?|Abandoned|Postp\.?|Postponed|Cancl\.?|Cancelled|Canceled|No Result)$/i;
 const MAX_COMMENTARY_PER_FIXTURE = 50;
 const MAX_AI_TEXT_LENGTH = 400;
 const DEFAULT_POLL_MS = 30_000;
@@ -57,6 +25,7 @@ export interface LiveFeed {
 
 export interface LiveFeedOptions {
   pollMs?: number;
+  provider?: LiveFixtureProvider;
   sync?: ProviderSync;
 }
 
@@ -119,12 +88,12 @@ function buildAiDiagnostics(ai: AiProvider, commentary: CommentaryDiagnostics): 
 }
 
 export function createLiveFeed(
-  token: string | undefined,
   ai: AiProvider,
   request: typeof fetch = fetch,
   options: LiveFeedOptions = {},
 ): LiveFeed {
   const pollMs = options.pollMs ?? DEFAULT_POLL_MS;
+  const provider = options.provider ?? cricbuzzProvider;
   const commentaryDiagnostics: CommentaryDiagnostics = {
     lastAttemptAt: null,
     lastSuccessAt: null,
@@ -137,7 +106,7 @@ export function createLiveFeed(
   }
 
   let state: LiveFeedSnapshot = {
-    feed: token ? 'waiting' : 'unconfigured',
+    feed: 'waiting',
     checkedAt: null,
     fixtures: [],
     ai: buildAiDiagnostics(ai, commentaryDiagnostics),
@@ -240,15 +209,10 @@ export function createLiveFeed(
   }
 
   async function refresh(): Promise<void> {
-    if (!token || stopped) return;
+    if (stopped) return;
 
     try {
-      const url = new URL('https://cricket.sportmonks.com/api/v2.0/livescores');
-      url.searchParams.set('api_token', token);
-      url.searchParams.set('include', 'localteam,visitorteam,runs,league,venue');
-      const response = await request(url, { signal: AbortSignal.timeout(8000), redirect: 'error' });
-      if (!response.ok) throw new Error('Feed unavailable');
-      const parsed = z.object({ data: z.array(fixtureSchema) }).parse(await response.json());
+      const mappedFixtures = await provider.load(request);
       if (stopped) return;
 
       const checkedAt = new Date().toISOString();
@@ -257,30 +221,11 @@ export function createLiveFeed(
       const providerFixtures: ProviderFixtureInput[] = [];
       const changed: { match: LiveFixture; facts: string; signature: string }[] = [];
 
-      for (const raw of parsed.data) {
-        if (!raw.live || TERMINAL_STATUS.test(raw.status)) continue;
-        const id = `sportmonks-${raw.id}`;
-        const innings = (raw.runs ?? [])
-          .map((run) => ({
-            team:
-              run.team_id === raw.localteam.id
-                ? raw.localteam.name
-                : run.team_id === raw.visitorteam.id
-                  ? raw.visitorteam.name
-                  : 'Unknown team',
-            number: run.inning,
-            runs: run.score,
-            wickets: run.wickets,
-            overs: run.overs,
-          }))
-          .sort((left, right) => left.number - right.number);
+      for (const { fixture, providerFixture } of mappedFixtures) {
+        const id = fixture.id;
         const match: LiveFixture = {
-          id,
-          title: `${raw.localteam.name} vs ${raw.visitorteam.name}`,
-          competition: raw.league?.name ?? raw.type ?? 'Cricket',
-          venue: raw.venue?.name ?? '',
-          status: raw.status,
-          innings,
+          ...fixture,
+          innings: fixture.innings.map((entry) => ({ ...entry })),
           commentary: previous.get(id)?.commentary ?? [],
         };
         const signature = JSON.stringify([
@@ -288,27 +233,9 @@ export function createLiveFeed(
           match.competition,
           match.venue,
           match.status,
-          innings,
+          match.innings,
         ]);
-        const currentInnings = innings.length
-          ? Math.max(...innings.map((entry) => entry.number))
-          : 1;
-        providerFixtures.push({
-          providerId: raw.id,
-          id,
-          title: match.title,
-          venue: match.venue,
-          homeTeam: raw.localteam.name,
-          awayTeam: raw.visitorteam.name,
-          homeProviderId: raw.localteam.id,
-          awayProviderId: raw.visitorteam.id,
-          competition: match.competition,
-          statusLabel: raw.status,
-          oversPerInnings: inferOversPerInnings(raw.type),
-          currentInnings,
-          innings,
-          signature,
-        });
+        providerFixtures.push({ ...providerFixture, signature });
 
         if (signatures.get(id) !== signature) {
           const facts = buildFacts(match);
@@ -369,7 +296,7 @@ export function createLiveFeed(
 
   function poll(): void {
     void refresh().finally(() => {
-      if (!stopped && token) {
+      if (!stopped) {
         timer = setTimeout(poll, pollMs);
         timer.unref?.();
       }
@@ -380,7 +307,7 @@ export function createLiveFeed(
     snapshot: () => state,
     refresh,
     start() {
-      if (started || stopped || !token) return;
+      if (started || stopped) return;
       started = true;
       poll();
     },

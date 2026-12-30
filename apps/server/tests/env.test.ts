@@ -60,15 +60,6 @@ describe('parseEnv', () => {
     }
   });
 
-  it('accepts an optional Sportmonks token and ignores a blank value', () => {
-    expect(
-      parseEnv({ ...validEnv, SPORTMONKS_API_TOKEN: '  live-token  ' }).SPORTMONKS_API_TOKEN,
-    ).toBe('live-token');
-    expect(
-      parseEnv({ ...validEnv, SPORTMONKS_API_TOKEN: '   ' }).SPORTMONKS_API_TOKEN,
-    ).toBeUndefined();
-  });
-
   it('accepts configured AI settings', () => {
     const parsed = parseEnv({
       ...validEnv,
